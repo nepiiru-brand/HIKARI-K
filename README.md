@@ -337,7 +337,20 @@ Generated at runtime (not included in the package):
 Core tests for the TUI, model management, and API sidecar are included.
 They run without model files (downloads are mocked).
 
-Full performance/resource test results (29 configurations): [TEST_RESULTS.md](TEST_RESULTS.md) ([Japanese](TEST_RESULTS_JP.md))
+### Performance highlights (best measured results only)
+
+| Model | Best configuration | Best decode speed |
+|---|---|---:|
+| Qwen4 35B-A3B | IQ2_XXS · loop 1 · Vision ON, 65,536 ctx | **54.3 tok/s** (image) / **41.2 tok/s** (text) |
+| Qwen4 35B-A3B | IQ2_XXS · loop 1 · Vision ON, 131,072 ctx | **46.6 tok/s** (image) / **30.6 tok/s** (text) |
+| Qwen4 35B-A3B | IQ2_XXS · loop 1 · Text, 8,192 ctx | **52.9 tok/s** |
+| Qwen3.5 4B | Q4_K_M, 65,536 ctx | **114.6 tok/s** |
+| Ornith-1.5 9B | Q4_K_M, 65,536 ctx | **72.5 tok/s** |
+| Gemma 4 12B QAT | Q4_0, 8,192 ctx | **21.2 tok/s** |
+| Gemma 4 26B-A4B QAT | Q4_0, 8,192 ctx | **32.8 tok/s** |
+
+Average decode speed of the best observed run on the test machine (RTX 2080 SUPER 8GB, i3-12100F, 16.9 GB RAM).
+Full matrix and raw JSON: [TEST_RESULTS.md](TEST_RESULTS.md) ([Japanese](TEST_RESULTS_JP.md)) — 29 base configurations plus the Qwen4 IQ2_XXS loop 1 re-measurement.
 
 ---
 

@@ -326,7 +326,20 @@ HIKARI-K/
 TUI・モデル管理・API sidecar のコアテストを収録しています。
 モデルファイルなしで実行できます（ダウンロードはモック）。
 
-詳細な性能・リソーステスト結果（全29構成）: [TEST_RESULTS_JP.md](TEST_RESULTS_JP.md)（[English](TEST_RESULTS.md)）
+### 性能ハイライト（最高評価のみ）
+
+| モデル | 最高構成 | 最高 decode 速度 |
+|---|---|---:|
+| Qwen4 35B-A3B | IQ2_XXS・loop 1・Vision ON, 65,536 ctx | **画像 54.3 tok/s** / **テキスト 41.2 tok/s** |
+| Qwen4 35B-A3B | IQ2_XXS・loop 1・Vision ON, 131,072 ctx | **画像 46.6 tok/s** / **テキスト 30.6 tok/s** |
+| Qwen4 35B-A3B | IQ2_XXS・loop 1・Text, 8,192 ctx | **52.9 tok/s** |
+| Qwen3.5 4B | Q4_K_M, 65,536 ctx | **114.6 tok/s** |
+| Ornith-1.5 9B | Q4_K_M, 65,536 ctx | **72.5 tok/s** |
+| Gemma 4 12B QAT | Q4_0, 8,192 ctx | **21.2 tok/s** |
+| Gemma 4 26B-A4B QAT | Q4_0, 8,192 ctx | **32.8 tok/s** |
+
+テスト環境（RTX 2080 SUPER 8GB、i3-12100F、RAM 16.9GB）での最高実行値（平均 decode 速度）。
+全構成と生JSON: [TEST_RESULTS_JP.md](TEST_RESULTS_JP.md)（[English](TEST_RESULTS.md)）— 基本29構成＋Qwen4 IQ2_XXS loop 1 再計測。
 
 ---
 

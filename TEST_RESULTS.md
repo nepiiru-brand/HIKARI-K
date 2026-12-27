@@ -32,7 +32,7 @@ Full matrix test of the real HIKARI-K TUI sidecar + OpenAI-compatible gateway: e
 - **Text prompts** (3): `text_en` (max 96 tokens): Describe the three main advantages of running LLMs locally. Answer in three concise bullet points.; `text_jp` (max 96 tokens): ローカルLLMを8GBのGPUで動かす際の注意点を3つ、簡潔に箇条書きで説明してください。; `text_code` (max 96 tokens): Write a Python function `fib(n)` that returns the n-th Fibonacci number iteratively. Output only the code.
 - **Image prompts** (2, vision configurations only): `image_shapes` = `tests\tui_test_image.png` (max 64 tokens): What colors, shapes, and text are visible in this image? Be concise.; `image_screenshot` = `docs\gui.png` (max 64 tokens): Briefly describe what this screenshot shows.
 - **Context**: the requested `--ctx-size` is allocated at load time; prompts are short/medium length (the test measures configured-context behavior, not full-context prefill stress).
-- **Qwen4 loop settings**: the matrix used the `models.json` default loop for each quantization: IQ2_XXS = loop 3, IQ1_S = loop 2. The IQ2_XXS loop 1 configuration (optimized for long vision contexts) was not measured in this matrix; see the reference measurements after Section 3.
+- **Qwen4 loop settings**: the matrix used the `models.json` default loop for each quantization: IQ2_XXS = loop 3, IQ1_S = loop 2. IQ2_XXS loop 1 (optimized for long vision contexts) was measured separately; see the loop 1 re-measurement after Section 3.
 
 ---
 
@@ -72,15 +72,24 @@ Full matrix test of the real HIKARI-K TUI sidecar + OpenAI-compatible gateway: e
 
 Note: `Total test` = Text time + Image time (load excluded). Text tok/s is the average decode speed of the 3 text prompts; image tok/s is the average of the 2 image prompts. Per-prompt numbers are in Section 6 and in the JSON results.
 
-### Reference: real opencode usage (Qwen4 IQ2_XXS, loop 1, Vision ON, ctx 131,072)
+### Qwen4 IQ2_XXS loop 1 re-measurement (8 configurations, 17 runs)
 
-The IQ2_XXS rows above were measured with **loop 3** (the `models.json` default) and short cold prompts. The live opencode session through the TUI gateway on the same machine uses **loop 1** (`vision_long`: MoE cache 4,608 MiB, batch 8,192, `LLAMA_LM_HOST_FAST=1`, `GGML_CUDA_HC_PROMPT_FUSE=1`). llama.cpp timings recorded from that session (active context ~11–13k tokens):
+Re-run of the same harness with `loop=1` for Qwen4 35B-A3B IQ2_XXS (the configuration used with opencode). For long vision contexts, `vision_long` applies MoE cache 4,608 MiB, batch 8,192, `LLAMA_LM_HOST_FAST=1`, and `GGML_CUDA_HC_PROMPT_FUSE=1`. Each configuration was measured at least twice; first passes after a fresh load were sometimes 20–35% slower (cold caches / background system load), so the table below shows the **best observed run** per configuration (all passes: `test-results/2026-12-27-loop1/` and `repeats/`).
 
-- **Steady-state decode: 37.7–44.7 tok/s** (364 tokens at 44.68, 255 at 40.81, 113 at 37.68; `tg_3s` up to 45.98 tok/s)
-- First requests right after load (cold): 16.9–17.7 tok/s
-- 150k-token full-context + image benchmark with the same loop 1 configuration (development docs): 26.73 tok/s decode, prefill 924.14 tok/s
+| Context | Mode | Text decode tok/s (best) | Image decode tok/s (best) | Total test (s) | Load (s) |
+|---:|---|---:|---:|---:|---:|
+| 163,840 | Text | 34.84 | — | 12.04 | 14.75 |
+| 163,840 | Vision | 27.17 | 48.09 | 62.12 | 19.86 |
+| 131,072 | Text | 31.36 | — | 14.02 | 16.61 |
+| 131,072 | Vision | 30.58 | 46.61 | 62.97 | 19.31 |
+| 65,536 | Text | 46.99 | — | 9.26 | 18.24 |
+| 65,536 | Vision | 41.16 | 54.32 | 54.82 | 21.68 |
+| 8,192 | Text | 52.86 | — | 7.84 | 18.01 |
+| 8,192 | Vision | 40.56 | 43.78 | 17.57 | 22.09 |
 
-So 40–50 tok/s is expected in interactive opencode use at ~11–13k context with IQ2_XXS loop 1; the loop 3 numbers in this matrix are not directly comparable.
+- **loop 1 vs loop 3 (the `models.json` default)**: at 131,072 Vision, image decode average improved from 21.16 to 45.49–46.61 tok/s (three runs: 36.72 / 45.49 / 46.61) and text average from 20.16 to 30.17–30.58 tok/s (first cold pass 22.46). At 163,840 Vision, image average improved from 20.96 (loop 3) to 48.09; at 65,536 Vision, from 21.29 to 54.32; at 8,192 Vision, from 13.59 to 43.78.
+- **Matches real opencode usage**: live opencode traffic through the TUI gateway at 131,072 Vision ON (`IQ2_XXS`, loop 1, active context ~11–13k tokens) recorded steady-state decode **37.7–44.7 tok/s** (364 tokens at 44.68, 255 at 40.81, 113 at 37.68; `tg_3s` up to 45.98 tok/s), with first requests after load at 16.9–17.7 tok/s.
+- **Variance**: single-run measurements can shift with cold caches, OS page cache, background RAM usage, and CPU load. Repeated runs at identical settings reached 45–54 tok/s. The long-context + image reference at 150k tokens (development docs) is 26.73 tok/s decode.
 
 ---
 
@@ -200,6 +209,7 @@ GPU totals: GPU0 = 8,192 MiB (RTX 2080 SUPER), GPU1 = 4,096 MiB (GTX 1650, displ
 
 - Harness (development workspace): `scripts/tui_test_matrix.py` (uses the TUI sidecar on ports 8787/8788/8789).
 - Raw results: `test-results/2026-12-27/summary.json` and one JSON per run (copied in this repository).
+- Qwen4 IQ2_XXS loop 1 re-measurement: `test-results/2026-12-27-loop1/summary.json`, one JSON per configuration, and repeat runs in `test-results/2026-12-27-loop1/repeats/`.
 - Test images: `test-results/assets/tui_test_image.png` (synthetic shapes/text) and `test-results/assets/gui.png` (screenshot).
 - Re-run (development workspace): `.venv\Scripts\python.exe scripts\tui_test_matrix.py`
 

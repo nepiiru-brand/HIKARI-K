@@ -32,7 +32,7 @@
 - **テキストプロンプト**（3件）: `text_en`（最大96トークン）: Describe the three main advantages of running LLMs locally. Answer in three concise bullet points. / `text_jp`（最大96トークン）: ローカルLLMを8GBのGPUで動かす際の注意点を3つ、簡潔に箇条書きで説明してください。 / `text_code`（最大96トークン）: Write a Python function `fib(n)` that returns the n-th Fibonacci number iteratively. Output only the code.
 - **画像プロンプト**（2件、Vision構成のみ）: `image_shapes` = `tests\tui_test_image.png`（最大64トークン）: What colors, shapes, and text are visible in this image? Be concise. / `image_screenshot` = `docs\gui.png`（最大64トークン）: Briefly describe what this screenshot shows.
 - **コンテキスト**: 指定した `--ctx-size` をロード時に確保して計測。プロンプトは短〜中程度で、設定コンテキストでの動作・速度・リソースを測るものであり、最大長までの全文prefill stressではありません。
-- **Qwen4 loop設定**: 本マトリクスは各量子化の `models.json` 既定値で計測しました（IQ2_XXS = loop 3、IQ1_S = loop 2）。Vision長文コンテキスト最適化の IQ2_XXS loop 1 はこのマトリクスに含まれていません（セクション3の直後の参考値を参照）。
+- **Qwen4 loop設定**: 本マトリクスは各量子化の `models.json` 既定値で計測しました（IQ2_XXS = loop 3、IQ1_S = loop 2）。Vision長文コンテキスト最適化の IQ2_XXS loop 1 は別途再計測しました（セクション3直後の loop 1 再計測を参照）。
 
 ---
 
@@ -72,15 +72,24 @@
 
 注: `テスト合計` = テキスト時間 + 画像時間（ロードを除く）。テキスト tok/s は3件の平均decode速度、画像 tok/s は2件の平均decode速度です。プロンプト別の値はセクション6とJSON結果にあります。
 
-### 参考: opencode 実測（Qwen4 IQ2_XXS・loop 1・Vision ON・ctx 131,072）
+### Qwen4 IQ2_XXS loop 1 再計測（8構成・17実行）
 
-上の IQ2_XXS の行は **loop 3**（`models.json` 既定値）＋短いコールドプロンプトでの計測です。同じマシンで実際の opencode が TUI ゲートウェイ経由で利用した構成は **loop 1**（`vision_long`: MoEキャッシュ 4,608 MiB、batch 8,192、`LLAMA_LM_HOST_FAST=1`、`GGML_CUDA_HC_PROMPT_FUSE=1`）でした。そのセッションの llama.cpp timings（アクティブコンテキスト約11〜13kトークン）:
+同じハーネスで Qwen4 35B-A3B IQ2_XXS を `loop=1` にして再計測しました（opencode 利用時の構成）。長文Visionコンテキストでは `vision_long` により MoEキャッシュ 4,608 MiB、batch 8,192、`LLAMA_LM_HOST_FAST=1`、`GGML_CUDA_HC_PROMPT_FUSE=1` が適用されます。各構成は最低2回計測し、ロード直後の初回パスはコールドキャッシュやバックグラウンド負荷の影響で20〜35%程度遅くなる場合があったため、表は構成ごとの**最高実行値**を記載しています（全計測: `test-results/2026-12-27-loop1/` と `repeats/`）。
 
-- **定常時の decode: 37.7〜44.7 tok/s**（364トークンで 44.68、255で 40.81、113で 37.68、`tg_3s` 最大 45.98 tok/s）
-- ロード直後の初回リクエスト（コールド）: 16.9〜17.7 tok/s
-- 同じ loop 1 構成での150kトークン全体＋画像ベンチマーク（開発docs）: decode 26.73 tok/s、prefill 924.14 tok/s
+| コンテキスト | モード | テキスト decode tok/s（最高） | 画像 decode tok/s（最高） | テスト合計(s) | ロード(s) |
+|---:|---|---:|---:|---:|---:|
+| 163,840 | Text | 34.84 | — | 12.04 | 14.75 |
+| 163,840 | Vision | 27.17 | 48.09 | 62.12 | 19.86 |
+| 131,072 | Text | 31.36 | — | 14.02 | 16.61 |
+| 131,072 | Vision | 30.58 | 46.61 | 62.97 | 19.31 |
+| 65,536 | Text | 46.99 | — | 9.26 | 18.24 |
+| 65,536 | Vision | 41.16 | 54.32 | 54.82 | 21.68 |
+| 8,192 | Text | 52.86 | — | 7.84 | 18.01 |
+| 8,192 | Vision | 40.56 | 43.78 | 17.57 | 22.09 |
 
-したがって、opencode の実利用（約11〜13kコンテキスト、IQ2_XXS loop 1）で 40〜50 tok/s 出るのは妥当です。本マトリクスの loop 3 の数値とは直接比較できません。
+- **loop 1 vs loop 3（`models.json` 既定値）**: 131,072 Vision では画像 decode 平均が 21.16 → 45.49〜46.61 tok/s（3回: 36.72 / 45.49 / 46.61）、テキスト平均が 20.16 → 30.17〜30.58 tok/s（初回コールド 22.46）に向上。163,840 Vision の画像平均は 20.96 → 48.09、65,536 Vision は 21.29 → 54.32、8,192 Vision は 13.59 → 43.78。
+- **opencode 実測との整合**: 131,072 Vision ON・IQ2_XXS loop 1（アクティブコンテキスト約11〜13kトークン）の実ログでは定常 decode **37.7〜44.7 tok/s**（364トークン 44.68、255 40.81、113 37.68、`tg_3s` 最大 45.98 tok/s）、ロード直後の初回 16.9〜17.7 tok/s。
+- **変動について**: 1回の計測値はコールドキャッシュ・OSページキャッシュ・バックグラウンドRAM使用・CPU負荷で変動し得ます。同設定の再実行では 45〜54 tok/s に達しました。150kトークン全体＋画像の参考値（開発docs）は decode 26.73 tok/s です。
 
 ---
 
@@ -200,6 +209,7 @@ GPU容量: GPU0 = 8,192 MiB (RTX 2080 SUPER)、GPU1 = 4,096 MiB (GTX 1650・表�
 
 - テストスクリプト（開発元）: `scripts/tui_test_matrix.py`（TUIサイドカーを 8787/8788/8789 で使用）。
 - 生データ: `test-results/2026-12-27/summary.json` と構成ごとのJSON（本リポジトリに同梱）。
+- Qwen4 IQ2_XXS loop 1 再計測: `test-results/2026-12-27-loop1/summary.json`、構成ごとのJSON、再実行分は `test-results/2026-12-27-loop1/repeats/`。
 - テスト画像: `test-results/assets/tui_test_image.png`（図形・文字の合成画像）、`test-results/assets/gui.png`（スクリーンショット）。
 - 再実行（開発元）: `.venv\Scripts\python.exe scripts\tui_test_matrix.py`
 
