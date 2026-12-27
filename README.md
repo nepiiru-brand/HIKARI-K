@@ -334,6 +334,8 @@ Generated at runtime (not included in the package):
 Core tests for the TUI, model management, and API sidecar are included.
 They run without model files (downloads are mocked).
 
+Full performance/resource test results (29 configurations): [TEST_RESULTS.md](TEST_RESULTS.md) ([Japanese](TEST_RESULTS_JP.md))
+
 ---
 
 ## 10. Troubleshooting
@@ -372,6 +374,27 @@ They run without model files (downloads are mocked).
   and has no authentication. Do not expose it externally.
 - Inference runs one model / one slot (`--parallel 1`); concurrent requests are
   processed sequentially.
+
+---
+
+## 12. Project environment
+
+- This project was developed on the following hardware:
+
+| Component | Hardware | Notes |
+|:-:|:-:|:-:|
+| CPU | Intel(R) Core(TM) i3-12100F | - |
+| MEMORY | Crucial 8GB DDR4-2400MT | - |
+| SATA | SSD, HDD | 2.3TB |
+| USB | USB Memory | 466GB |
+| GPU 0 | NVIDIA GeForce RTX 2080 SUPER | 8GB |
+| GPU 1 | NVIDIA GeForce GTX 1650 | 4GB |
+| POWER | CORSAIR RM750 | 750W |
+| OS | Windows 10 Pro | 22H2 |
+
+- Tests were run under the following conditions:
+  - Monitor connected to `GPU 1`
+  - Other applications closed
 
 ---
 

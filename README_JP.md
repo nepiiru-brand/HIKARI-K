@@ -322,6 +322,8 @@ HIKARI-K/
 TUI・モデル管理・API sidecar のコアテストを収録しています。
 モデルファイルなしで実行できます（ダウンロードはモック）。
 
+詳細な性能・リソーステスト結果（全29構成）: [TEST_RESULTS_JP.md](TEST_RESULTS_JP.md)（[English](TEST_RESULTS.md)）
+
 ---
 
 ## 10. トラブルシューティング
@@ -364,6 +366,19 @@ TUI・モデル管理・API sidecar のコアテストを収録しています�
 ## 12. 本プロジェクトの作成
 
 - 本プロジェクトは、以下の環境で作成されました
-  - CPU : Intel(R) Core) i3 12100F
+  | 種類 | 機材 | 備考 |
+  |:-:|:-:|:-:|
+  | CPU | Intel(R) Core(TM) i3-12100F | - |
+  | MEMORY | Crucial 8GB DDR4-2400MT | - |
+  | SATA | SSD, HDD | 2.3TB |
+  | USB | USB Memory | 466GB |
+  | GPU 0 | NVIDIA GeForce RTX 2080 SUPER | 8GB |
+  | GPU 1 | NVIDIA GeForce GTX 1650 | 4GB |
+  | POWER | CORSAIR RM750 | 750W |
+  | OS | Windows 10 Pro | 22H2 |
+
+- 本プロジェクトのテストでは、以下の状況で行われました
+  - `GPU 1` にモニターを接続
+  - 他のアプリを閉じている
 
 [English version](README.md)
