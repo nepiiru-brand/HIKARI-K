@@ -1,0 +1,4 @@
+requests
+rich
+psutil
+huggingface_hub
