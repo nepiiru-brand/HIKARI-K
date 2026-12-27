@@ -48,9 +48,12 @@ powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
 
 `scripts/bootstrap.ps1` does the following:
 
-1. Creates `.venv` (uses `uv` if available, otherwise `py -3.12` / `python`)
+1. Creates `.venv` (uses `uv` if available, otherwise `py -3.12` / `py -3` / `python`)
 2. Installs runtime dependencies from `requirements.txt`
 3. Downloads the llama.cpp **b13435** Windows CUDA 12.4 build into `vendor\llama-b13435\`
+
+If `scripts\tui.ps1` is run before setup (`.venv` or `llama-server.exe` is
+missing), it automatically runs `scripts\bootstrap.ps1` first.
 
 ### 2.2 Manual setup
 
