@@ -32,6 +32,7 @@
 - **テキストプロンプト**（3件）: `text_en`（最大96トークン）: Describe the three main advantages of running LLMs locally. Answer in three concise bullet points. / `text_jp`（最大96トークン）: ローカルLLMを8GBのGPUで動かす際の注意点を3つ、簡潔に箇条書きで説明してください。 / `text_code`（最大96トークン）: Write a Python function `fib(n)` that returns the n-th Fibonacci number iteratively. Output only the code.
 - **画像プロンプト**（2件、Vision構成のみ）: `image_shapes` = `tests\tui_test_image.png`（最大64トークン）: What colors, shapes, and text are visible in this image? Be concise. / `image_screenshot` = `docs\gui.png`（最大64トークン）: Briefly describe what this screenshot shows.
 - **コンテキスト**: 指定した `--ctx-size` をロード時に確保して計測。プロンプトは短〜中程度で、設定コンテキストでの動作・速度・リソースを測るものであり、最大長までの全文prefill stressではありません。
+- **Qwen4 loop設定**: 本マトリクスは各量子化の `models.json` 既定値で計測しました（IQ2_XXS = loop 3、IQ1_S = loop 2）。Vision長文コンテキスト最適化の IQ2_XXS loop 1 はこのマトリクスに含まれていません（セクション3の直後の参考値を参照）。
 
 ---
 
@@ -70,6 +71,16 @@
 | Gemma 4 26B-A4B QAT | Q4_0 | 8,192 | Text | 34.08 | 10.68 | 32.80 | — | — | 10.68 | OK |
 
 注: `テスト合計` = テキスト時間 + 画像時間（ロードを除く）。テキスト tok/s は3件の平均decode速度、画像 tok/s は2件の平均decode速度です。プロンプト別の値はセクション6とJSON結果にあります。
+
+### 参考: opencode 実測（Qwen4 IQ2_XXS・loop 1・Vision ON・ctx 131,072）
+
+上の IQ2_XXS の行は **loop 3**（`models.json` 既定値）＋短いコールドプロンプトでの計測です。同じマシンで実際の opencode が TUI ゲートウェイ経由で利用した構成は **loop 1**（`vision_long`: MoEキャッシュ 4,608 MiB、batch 8,192、`LLAMA_LM_HOST_FAST=1`、`GGML_CUDA_HC_PROMPT_FUSE=1`）でした。そのセッションの llama.cpp timings（アクティブコンテキスト約11〜13kトークン）:
+
+- **定常時の decode: 37.7〜44.7 tok/s**（364トークンで 44.68、255で 40.81、113で 37.68、`tg_3s` 最大 45.98 tok/s）
+- ロード直後の初回リクエスト（コールド）: 16.9〜17.7 tok/s
+- 同じ loop 1 構成での150kトークン全体＋画像ベンチマーク（開発docs）: decode 26.73 tok/s、prefill 924.14 tok/s
+
+したがって、opencode の実利用（約11〜13kコンテキスト、IQ2_XXS loop 1）で 40〜50 tok/s 出るのは妥当です。本マトリクスの loop 3 の数値とは直接比較できません。
 
 ---
 

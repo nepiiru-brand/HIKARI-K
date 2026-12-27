@@ -32,6 +32,7 @@ Full matrix test of the real HIKARI-K TUI sidecar + OpenAI-compatible gateway: e
 - **Text prompts** (3): `text_en` (max 96 tokens): Describe the three main advantages of running LLMs locally. Answer in three concise bullet points.; `text_jp` (max 96 tokens): ローカルLLMを8GBのGPUで動かす際の注意点を3つ、簡潔に箇条書きで説明してください。; `text_code` (max 96 tokens): Write a Python function `fib(n)` that returns the n-th Fibonacci number iteratively. Output only the code.
 - **Image prompts** (2, vision configurations only): `image_shapes` = `tests\tui_test_image.png` (max 64 tokens): What colors, shapes, and text are visible in this image? Be concise.; `image_screenshot` = `docs\gui.png` (max 64 tokens): Briefly describe what this screenshot shows.
 - **Context**: the requested `--ctx-size` is allocated at load time; prompts are short/medium length (the test measures configured-context behavior, not full-context prefill stress).
+- **Qwen4 loop settings**: the matrix used the `models.json` default loop for each quantization: IQ2_XXS = loop 3, IQ1_S = loop 2. The IQ2_XXS loop 1 configuration (optimized for long vision contexts) was not measured in this matrix; see the reference measurements after Section 3.
 
 ---
 
@@ -70,6 +71,16 @@ Full matrix test of the real HIKARI-K TUI sidecar + OpenAI-compatible gateway: e
 | Gemma 4 26B-A4B QAT | Q4_0 | 8,192 | Text | 34.08 | 10.68 | 32.80 | — | — | 10.68 | OK |
 
 Note: `Total test` = Text time + Image time (load excluded). Text tok/s is the average decode speed of the 3 text prompts; image tok/s is the average of the 2 image prompts. Per-prompt numbers are in Section 6 and in the JSON results.
+
+### Reference: real opencode usage (Qwen4 IQ2_XXS, loop 1, Vision ON, ctx 131,072)
+
+The IQ2_XXS rows above were measured with **loop 3** (the `models.json` default) and short cold prompts. The live opencode session through the TUI gateway on the same machine uses **loop 1** (`vision_long`: MoE cache 4,608 MiB, batch 8,192, `LLAMA_LM_HOST_FAST=1`, `GGML_CUDA_HC_PROMPT_FUSE=1`). llama.cpp timings recorded from that session (active context ~11–13k tokens):
+
+- **Steady-state decode: 37.7–44.7 tok/s** (364 tokens at 44.68, 255 at 40.81, 113 at 37.68; `tg_3s` up to 45.98 tok/s)
+- First requests right after load (cold): 16.9–17.7 tok/s
+- 150k-token full-context + image benchmark with the same loop 1 configuration (development docs): 26.73 tok/s decode, prefill 924.14 tok/s
+
+So 40–50 tok/s is expected in interactive opencode use at ~11–13k context with IQ2_XXS loop 1; the loop 3 numbers in this matrix are not directly comparable.
 
 ---
 
