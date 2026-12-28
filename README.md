@@ -349,7 +349,7 @@ They run without model files (downloads are mocked).
 | Gemma 4 12B QAT | Q4_0, 8,192 ctx | **21.2 tok/s** |
 | Gemma 4 26B-A4B QAT | Q4_0, 8,192 ctx | **32.8 tok/s** |
 
-Average decode speed of the best observed run on the test machine (RTX 2080 SUPER 8GB, i3-12100F, 16.9 GB RAM).
+Average per-token **decode** speed of the best warmed-up run on the test machine (RTX 2080 SUPER 8GB, i3-12100F, 16.9 GB RAM). Image encoding/prefill is excluded: in the vision test, images run after the text prompts (warm cache) and image encoding adds roughly 8–37 s per image, so vision runs take longer overall (e.g., at 131,072 ctx: 62.97 s with images vs 14.02 s text-only, for 5 prompts vs 3).
 Full matrix and raw JSON: [TEST_RESULTS.md](TEST_RESULTS.md) ([Japanese](TEST_RESULTS_JP.md)) — 29 base configurations plus the Qwen4 IQ2_XXS loop 1 re-measurement.
 
 ---
