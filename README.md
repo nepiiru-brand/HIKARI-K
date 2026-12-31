@@ -80,7 +80,7 @@ Notes:
 
 - The suite uses five short/medium prompts: three text prompts (max 96 tokens) and, for Vision ON, two image prompts (max 64 tokens), with `temperature=0` and thinking disabled. It is not a full-context prefill stress test.
 - The Qwen4 IQ2_XXS loop 1 Vision 131k row used a local manual tuning profile on the test machine. Other rows used the portable baseline when no local profile matched. A fresh install without local tuning data can produce different numbers until you tune or save a profile.
-- GPU1's ~960 MiB is the display baseline; models are loaded on GPU0. Qwen4 Vision ON at 131k uses GPU1 for `mmproj` in the local profile above.
+- At the time of the v1 re-measurement, GPU1 was the display GPU (~960 MiB baseline) and models were loaded on GPU0; the Qwen4 IQ2_XXS / 131k / Vision ON row used a dual-GPU local profile with `mmproj` on GPU1. The single-GPU verification below disables GPU1 entirely.
 - Qwen4 rows require the separate native Looped-Qwen4 engine files, which are not included in this distribution.
 - `results/` and [TEST_RESULTS.md](TEST_RESULTS.md) contain the earlier full matrix results. The 2026-12-31 re-measurement above supersedes the README highlights.
 
@@ -94,6 +94,25 @@ A named tuning can keep a fast profile and a memory-saving profile side by side.
 | Memory-saving 8 GB (named tuning) | **7.35 GB** | 12.6 s | 32.28 (22.37-44.18) | GPU0 7,621 / GPU1 2,192 MiB |
 
 The memory-saving profile adds `LLAMA_MOE_CACHE_MATERIALIZE=0` and `LLAMA_MOE_CACHE_DEVICE=0` to the fast configuration, uses continuous Working Set trimming above 500 MB, and disables warmup. It measured 7.02 GB during load and 7.35 GB during the five-prompt test, with a peak process RSS of 0.79 GB, starting from a 5.21 GB system baseline. The profile names are user-defined and the profiles are stored only in the local `tuning.json`; they are not bundled with this repository. System RAM varies with other applications and Windows state, so re-measure on your own machine. See the tuning section below for creating and selecting named tunings.
+
+### True single-GPU 8 GB VRAM verification (64k / 128k)
+
+On 2026-12-31 the test PC was switched to a single visible GPU: RTX 2080 SUPER 8 GB with the display attached (about 800 MiB baseline), while the GTX 1650 was not visible to `nvidia-smi` and was not used. All configurations used `CUDA_VISIBLE_DEVICES=0`, `--device CUDA0`, and only `CPU` or `CUDA0` for `mmproj`. GPU0 peaks below include the display baseline, so they represent **whole-card usage <= 8,192 MiB**.
+
+| Local named tuning | Context | System RAM | Key settings | Decode avg (3-run mean / median) | 3-run range | GPU0 peak | System RAM peak | Load |
+|---|---:|---|---|---:|---:|---:|---:|---:|
+| `8GBVRAM_64k_高速` | 65,536 | Unrestricted | CPU mmproj, cache 4096, b4096/u2048, fast env | **65.86 / 65.94** tok/s | 65.59-66.06 | **7,819 MiB** | 16.08 GB | 20.13 s |
+| `8GBVRAM_64k_省メモリ8GB` | 65,536 | **<= 8 GB** | CUDA0 mmproj, cache 2816, memory env, trim 500 MB | **30.99 / 33.31** tok/s | 25.88-33.77 | **7,621 MiB** | **5.84 GB** | 7.85 s |
+| `8GBVRAM_131k_高速` | 131,072 | Unrestricted | CPU mmproj, cache 4096, b4096/u2048, fast env | **64.64 / 64.75** tok/s | 64.35-64.83 | **7,907 MiB** | 16.19 GB | 19.79 s |
+| `8GBVRAM_131k_省メモリ8GB` | 131,072 | **<= 8 GB** | CUDA0 mmproj, cache 2816, memory env, trim 500 MB | **29.24 / 30.10** tok/s | 25.08-32.54 | **7,815 MiB** | **6.22 GB** | 9.51 s |
+
+The Japanese suffixes in the local profile names mean "high-speed" and "memory-saving 8 GB".
+
+- All four profiles keep total GPU0 usage at or below 8,192 MiB (minimum margin 285 MiB) and both memory-saving profiles stay below 8.00 GB system RAM (minimum margin 1.78 GB).
+- High-speed profiles use CPU `mmproj` and cache 4096 to maximize decode speed. A CUDA0 `mmproj` profile with cache 2816 is a faster-image alternative: decode 61.65 tok/s (64k) / 60.41 tok/s (131k), with five-prompt total time about **10.3 s / 10.6 s** versus about 40.6 s / 40.7 s for CPU `mmproj`, because image prefill rises to about 280 / 270 tok/s. It is kept as a documented alternative rather than one of the four primary profiles.
+- Memory-saving profiles add `LLAMA_MOE_CACHE_MATERIALIZE=0` and `LLAMA_MOE_CACHE_DEVICE=0`, use continuous Working Set trimming above 500 MB, and disable warmup. With warmup disabled, cold page-cache runs can be slower (the 3-run range includes about 25 tok/s runs); warm-state runs reach 32-34 tok/s. Enabling warmup raises decode to 38.27 / 35.54 tok/s at the cost of 56.1 / 67.8 s load time, with system RAM peaks of 5.97 / 6.64 GB.
+- The earlier dual-GPU `高速decode` and `省メモリ8GB` profiles remain in the local `tuning.json`, but they require the GTX 1650. On the single-GPU setup, select one of the `8GBVRAM_*` profiles.
+- Full tables, per-prompt results, threshold comparison, and caveats: [docs/39_QWEN4_SINGLE_GPU_8GB_VRAM.md](docs/39_QWEN4_SINGLE_GPU_8GB_VRAM.md). Aggregate data: [results/single_gpu_8gb_20261231/summary.json](results/single_gpu_8gb_20261231/summary.json).
 
 All performance numbers above are local measurements; no Web search was used to produce them.
 
@@ -412,8 +431,10 @@ HIKARI-K/
 ├─ requirements.txt           Runtime dependencies
 ├─ pyproject.toml             Project metadata and pytest settings
 ├─ docs/
+│  ├─ 39_QWEN4_SINGLE_GPU_8GB_VRAM.md   Single-GPU 8 GB VRAM verification (64k / 128k)
 │  └─ v1/                     Latest v1 re-measurement tables (2026-12-31)
 ├─ results/
+│  ├─ single_gpu_8gb_20261231/ Summary and 46 raw JSON files for the single-GPU run
 │  └─ v1_20261231/            Raw JSON for the v1 re-measurement
 ├─ scripts/
 │  ├─ bootstrap.ps1           Setup (venv + llama.cpp download)

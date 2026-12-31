@@ -78,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File scripts\tui.ps1 -Snapshot
 
 - 5 本の短〜中程度のプロンプト（テキスト 3 本、最大 96 tokens。Vision ON では画像 2 本、最大 64 tokens）を `temperature=0`、思考無効で計測したものです。長文を満杯に詰めた prefill の stress test ではありません。
 - Qwen4 IQ2_XXS loop 1 Vision 131k の行は、テスト PC のローカルな手動チューニングプロファイルを適用した値です。それ以外の行は、一致するローカルプロファイルがない場合はポータブル基準値を使用しました。ローカルのチューニングデータがない新規環境では、チューニングまたはプロファイル保存を行うまで値が変わる可能性があります。
-- GPU1 の約 960 MiB はディスプレイ用のベースラインです。モデルは GPU0 にロードされます。上記の Qwen4 Vision 131k のローカルプロファイルでは `mmproj` に GPU1 を使用します。
+- v1 再計測当時は GPU1 がディスプレイ用（約 960 MiB）で、モデルは GPU0 にロードしていました。Qwen4 IQ2_XXS / 131k / Vision ON の行は GPU1 に `mmproj` を置くデュアルGPU用ローカルプロファイルを使用しています。後述の単一GPU検証では GPU1 を完全に使いません。
 - Qwen4 の行には別途入手が必要なネイティブ Looped-Qwen4 エンジンが必要で、この配布物には含まれていません。
 - 以前の全構成マトリクスは `results/` と [TEST_RESULTS_JP.md](TEST_RESULTS_JP.md) にあります。README のハイライトは上記の 2026-12-31 再計測を優先しています。
 
@@ -92,6 +92,23 @@ powershell -ExecutionPolicy Bypass -File scripts\tui.ps1 -Snapshot
 | **省メモリ8GB（名前付きチューニング）** | **7.35 GB** | 12.6 s | 32.28 (22.37-44.18) | GPU0 7,621 / GPU1 2,192 MiB |
 
 省メモリプロファイルは、高速設定に `LLAMA_MOE_CACHE_MATERIALIZE=0` と `LLAMA_MOE_CACHE_DEVICE=0` を追加し、Working Set を 500 MB 超で連続トリムし、ウォームアップを無効化した構成です。システムRAM使用量（Windows 全体の used）は、計測前 5.21 GB に対して、ロード中ピーク 7.02 GB、5 プロンプトテスト中ピーク 7.35 GB、プロセス RSS ピーク 0.79 GB でした。プロファイル名は任意に付けられるもので、設定はローカルの `tuning.json` にのみ保存され、このリポジトリには同梱されません。システムRAM使用量は他アプリや Windows の状態で変動するため、自分の PC で再計測してください。作成・選択方法は以下のチューニング節を参照してください。
+
+### 正真正銘の単一GPU 8GB VRAM 検証（64k / 128k、2026-12-31）
+
+テスト PC を単一 GPU 構成に切り替えて検証しました。表示は RTX 2080 SUPER 8 GB（GPU0）に接続され、デスクトップ表示用に約 800 MiB を使用しています。GTX 1650 は `nvidia-smi -L` に表示されず、モデル用途には使っていません。全構成で `CUDA_VISIBLE_DEVICES=0`、`--device CUDA0`、`mmproj` は `CPU` または `CUDA0` のみです。以下の GPU0 ピークは表示用使用量を含む **カード全体の使用量 ≤ 8,192 MiB** を表します。
+
+| ローカル名前付きチューニング | ctx | System RAM | 主な設定 | decode 平均（3回平均 / 中央値） | 3回の範囲 | GPU0 ピーク | System RAM ピーク | load |
+|---|---:|---|---|---:|---:|---:|---:|---:|
+| `8GBVRAM_64k_高速` | 65,536 | 無制限 | CPU mmproj, cache4096, b4096/u2048, fast env | **65.86 / 65.94** tok/s | 65.59–66.06 | **7,819 MiB** | 16.08 GB | 20.13 s |
+| `8GBVRAM_64k_省メモリ8GB` | 65,536 | **8GB以下** | CUDA0 mmproj, cache2816, memory env, trim500 | **30.99 / 33.31** tok/s | 25.88–33.77 | **7,621 MiB** | **5.84 GB** | 7.85 s |
+| `8GBVRAM_131k_高速` | 131,072 | 無制限 | CPU mmproj, cache4096, b4096/u2048, fast env | **64.64 / 64.75** tok/s | 64.35–64.83 | **7,907 MiB** | 16.19 GB | 19.79 s |
+| `8GBVRAM_131k_省メモリ8GB` | 131,072 | **8GB以下** | CUDA0 mmproj, cache2816, memory env, trim500 | **29.24 / 30.10** tok/s | 25.08–32.54 | **7,815 MiB** | **6.22 GB** | 9.51 s |
+
+- 4 プロファイルすべて GPU0 ピーク ≤ 8,192 MiB（最小余裕 285 MiB）、省メモリ2プロファイルとも System RAM ≤ 8.00GB（最小余裕 1.78GB）を達成。
+- 「高速」は decode 平均を最大化するため CPU mmproj + cache4096 を採用。GPU0 mmproj + cache2816 の代替構成は decode 61.65 tok/s（64k）/ 60.41 tok/s（131k）だが、画像 prefill が約 280 / 270 tok/s と速く、5プロンプト合計が約 **10.3 / 10.6秒**（CPU mmproj は約 40.6 / 40.7秒）になる。最終4プロファイルには含めず、参考結果として保存している。
+- 省メモリ構成は `LLAMA_MOE_CACHE_MATERIALIZE=0` + `LLAMA_MOE_CACHE_DEVICE=0`、500 MB 超の連続 Working Set トリム、warmup 無効。warmup 無効では OS ページキャッシュが冷えた回に遅くなることがあり、3回の範囲には約25 tok/sの回が含まれる（温まった回は32〜34 tok/s）。warmup を有効にすると 38.27 / 35.54 tok/s に上がるが、load は 56.1 / 67.8秒、System RAM ピークは 5.97 / 6.64GB になる。
+- 既存の `高速decode` / `省メモリ8GB` は GTX 1650 を含む CUDA0,CUDA1 設定のため、単一GPU環境では新しい `8GBVRAM_*` を選択してください（既存プロファイルはローカル `tuning.json` に残しています）。
+- 詳細とプロンプト別結果・注意点: [docs/39_QWEN4_SINGLE_GPU_8GB_VRAM.md](docs/39_QWEN4_SINGLE_GPU_8GB_VRAM.md)、集計: [results/single_gpu_8gb_20261231/summary.json](results/single_gpu_8gb_20261231/summary.json)。
 
 上記の性能値はすべてローカル実測であり、計測に Web 検索は使用していません。
 
@@ -410,8 +427,10 @@ HIKARI-K/
 ├─ requirements.txt           実行に必要な依存
 ├─ pyproject.toml             プロジェクト情報・pytest 設定
 ├─ docs/
+│  ├─ 39_QWEN4_SINGLE_GPU_8GB_VRAM.md  単一GPU 8GB VRAM 検証（64k / 128k）
 │  └─ v1/                     最新 v1 再計測の表（2026-12-31）
 ├─ results/
+│  ├─ single_gpu_8gb_20261231/ 単一GPU検証の集計と生 JSON 46 件
 │  └─ v1_20261231/            v1 再計測の生 JSON
 ├─ scripts/
 │  ├─ bootstrap.ps1           セットアップ（venv + llama.cpp 取得）
