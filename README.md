@@ -1,207 +1,359 @@
-﻿**English** | [日本語](README_JP.md)
+English | [日本語](README_JP.md)
 
-# HIKARI-K — Local LLM TUI / OpenAI-Compatible API
+# HIKARI-K
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)](https://www.microsoft.com/windows/)
+[![Runtime](https://img.shields.io/badge/Runtime-llama.cpp%20b13435-4B5563)](https://github.com/ggml-org/llama.cpp)
+[![API](https://img.shields.io/badge/API-OpenAI--compatible-412991)](https://platform.openai.com/docs/api-reference)
 
 **Created by Nepiiru**
 
-HIKARI-K is a local-first AI console that lets you manage and load local
-llama.cpp models from a **terminal UI (TUI)**, monitor RAM/VRAM usage, edit the
-system prompt, and serve an OpenAI-compatible API.
+HIKARI-K is a local-first AI console for Windows that combines a terminal UI (TUI) for managing and running local `llama.cpp` models, a local tuning system, and an OpenAI-compatible API gateway. It is built for modest PCs, including 8 GB VRAM systems, that need practical long-context and fast local inference.
 
-- **TUI**: model management, load/eject, resource monitoring, system prompt, API settings
-- **Model management**: **`models.json`** at the project root is the single source of truth (no model catalog hard-coded in Python)
-- **OpenAI-compatible API**: `http://127.0.0.1:8765/v1` (`/v1/models`, `/v1/chat/completions`, etc.)
-- **Mouse support**: clicks, wheel scrolling, double-click, and clickable popup buttons
+- **TUI**: model management, load/eject, RAM/VRAM/RSS monitoring, system prompt editing, API settings, and full keyboard/mouse operation.
+- **Local tuning**: start a named tuning run from the TUI, compare `light` / `medium` / `full` searches and optional context/quantization variants, and select saved tunings when loading a model.
+- **OpenAI-compatible API**: `http://127.0.0.1:8765/v1` for external clients, with streaming and automatic system-prompt injection.
+- **Model catalog**: `models.json` at the project root is the single source of truth for model definitions, Hugging Face sources, quantizations, and UI settings.
 
-This package contains **only the TUI and its core (model management + OpenAI-compatible API sidecar)**.
-Benchmark/evaluation scripts and standalone server-launch scripts are not included.
+> This distribution contains **only the TUI and its Core**. It does **not** include model weights (GGUF) or `llama.cpp` executables. Prepare them with the setup script or manually, then download models from inside the TUI.
+>
+> Some labels in the TUI remain in Japanese. This document uses English descriptions together with the actual key names.
 
-> This package does **not** include model weights (GGUF) or llama.cpp executables.
-> Provide them via the setup script or manually, then download models from the TUI.
+## Table of Contents
 
-*(Some TUI labels remain in Japanese; this document uses English descriptions alongside the actual key names.)*
+- [Features](#features)
+- [Demo](#demo)
+- [Prerequisites](#prerequisites)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Directory Structure](#directory-structure)
+- [Development & Testing](#development--testing)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
+- [Author & Contact](#author--contact)
 
----
+## Features
 
-## 1. Requirements
+- **TUI dashboard**: three permanent tabs (`1 Main`, `2 Models`, `3 API`), centered popups for text input, confirmation, tuning options, and load-time tuning selection.
+- **Model management**: add a model from a Hugging Face URL, refresh quantization candidates, download weight files, select any quantization, edit model ID/display name/context length, toggle Vision and favorites, and change Qwen4 loop settings.
+- **File-aware deletion**: delete local model files while keeping the JSON entry, or delete the JSON entry while keeping local files visible as local-only models. Shared Engram and `mmproj` files are kept when deleting a quantization.
+- **Resource monitoring**: live RAM, VRAM, and server RSS display; polling runs in the background so key input stays responsive.
+- **System prompt**: edit and save a prompt that is injected into `/v1/chat/completions`; the default is `You are a helpful assistant. Answer in the user's language.` and an empty prompt disables injection.
+- **OpenAI-compatible gateway**: `/v1/models`, `/v1/chat/completions`, SSE streaming, model aliases, and proxying of other `/v1/*` requests. `/v1/models` works even before a model is loaded; inference requests return `502` with `model_not_loaded` until one is loaded.
+- **Local tuning system**: named tuning runs, automatic and manual profiles, hardware/artifact fingerprints, regression protection, isolated candidate launches, cancel support, and portable baselines.
+- **Qwen4 support**: IQ2_XXS / IQ1_S quantizations, loop 1/2/3 selection, Vision input, context presets, and named tuning profiles such as memory-saving configurations. The experimental native Looped-Qwen4 engine is a separate component and is not bundled.
+- **Mouse support**: clicks, wheel scrolling, double-clicks, and clickable modal buttons. Windows uses Raw Console Input; POSIX uses SGR mouse reporting.
+
+## Demo
+
+The best demonstration is the live TUI:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\tui.ps1
+```
+
+For a one-frame render without entering the interactive loop:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\tui.ps1 -Snapshot
+```
+
+### Latest v1 re-measurement (test machine)
+
+The following values are local measurements from the 2026-12-31 v1 re-measurement on the test PC: RTX 2080 SUPER 8 GB + GTX 1650 4 GB, Core i3-12100F, 16.88 GB RAM, Windows native. See [docs/v1/all.md](docs/v1/all.md) for the full tables and per-prompt data.
+
+| Model | Quantization | Loop / Context | Vision | Decode avg (min-max), tok/s | Load | Peak system RAM | Peak VRAM |
+|---|---|---:|---|---:|---:|---:|---|
+| Qwen4 35B-A3B | IQ2_XXS | loop 1 / 131,072 | ON | **63.75** (57.65-67.04) | 51.20 s | 15.66 GB | GPU0 7,665 / GPU1 2,202 MiB |
+| Qwen4 35B-A3B | IQ2_XXS | loop 1 / 163,840 | ON | 36.30 (21.51-53.99) | 19.21 s | 15.63 GB | GPU0 7,053 / GPU1 969 MiB |
+| Qwen4 35B-A3B | IQ1_S | loop 2 / 131,072 | ON | 36.12 (21.39-52.67) | 9.23 s | 13.49 GB | GPU0 7,665 / GPU1 960 MiB |
+| Qwen3.5 4B | Q4_K_M | 262,144 | OFF | **112.45** (106.05-115.66) | 8.67 s | 6.51 GB | GPU0 6,203 / GPU1 960 MiB |
+| Ornith-1.5 9B | Q4_K_M | 163,840 | OFF | **72.59** (72.38-72.83) | 10.31 s | 6.00 GB | GPU0 7,107 / GPU1 960 MiB |
+| Gemma 4 12B QAT | Q4_0 | 65,536 | OFF | 16.27 (15.80-16.51) | 18.00 s | 7.96 GB | GPU0 6,153 / GPU1 960 MiB |
+| Gemma 4 26B-A4B QAT | Q4_0 | 131,072 | OFF | 32.80 (31.71-33.62) | 34.59 s | 15.67 GB | GPU0 6,139 / GPU1 960 MiB |
+
+Notes:
+
+- The suite uses five short/medium prompts: three text prompts (max 96 tokens) and, for Vision ON, two image prompts (max 64 tokens), with `temperature=0` and thinking disabled. It is not a full-context prefill stress test.
+- The Qwen4 IQ2_XXS loop 1 Vision 131k row used a local manual tuning profile on the test machine. Other rows used the portable baseline when no local profile matched. A fresh install without local tuning data can produce different numbers until you tune or save a profile.
+- GPU1's ~960 MiB is the display baseline; models are loaded on GPU0. Qwen4 Vision ON at 131k uses GPU1 for `mmproj` in the local profile above.
+- Qwen4 rows require the separate native Looped-Qwen4 engine files, which are not included in this distribution.
+- `results/` and [TEST_RESULTS.md](TEST_RESULTS.md) contain the earlier full matrix results. The 2026-12-31 re-measurement above supersedes the README highlights.
+
+### Memory-saving profile example (Qwen4 IQ2_XXS loop 1, 131k, Vision ON)
+
+A named tuning can keep a fast profile and a memory-saving profile side by side. In local testing on the same PC, these two profiles produced:
+
+| Local profile | Peak system RAM | Load | Decode avg (min-max), tok/s | Peak VRAM |
+|---|---:|---:|---|---|
+| Fast decode (manual profile) | 15.66 GB | 51.2 s | 63.75 (57.65-67.04) | GPU0 7,665 / GPU1 2,202 MiB |
+| Memory-saving 8 GB (named tuning) | **7.35 GB** | 12.6 s | 32.28 (22.37-44.18) | GPU0 7,621 / GPU1 2,192 MiB |
+
+The memory-saving profile adds `LLAMA_MOE_CACHE_MATERIALIZE=0` and `LLAMA_MOE_CACHE_DEVICE=0` to the fast configuration, uses continuous Working Set trimming above 500 MB, and disables warmup. It measured 7.02 GB during load and 7.35 GB during the five-prompt test, with a peak process RSS of 0.79 GB, starting from a 5.21 GB system baseline. The profile names are user-defined and the profiles are stored only in the local `tuning.json`; they are not bundled with this repository. System RAM varies with other applications and Windows state, so re-measure on your own machine. See the tuning section below for creating and selecting named tunings.
+
+All performance numbers above are local measurements; no Web search was used to produce them.
+
+## Prerequisites
 
 | Item | Requirement |
 |---|---|
-| OS | Windows 10/11 x64 (primary target). Linux/macOS also work if Python + llama-server are available |
-| Python | 3.10 or newer (3.12 recommended) |
-| GPU | NVIDIA GPU (uses the CUDA 12.4 build of llama.cpp). 8GB VRAM or more recommended |
-| Network | Ability to reach Hugging Face when downloading models |
-| Disk | Free space depending on model size (e.g. Qwen3.5-4B Q4_K_M is about 2.7GB) |
+| OS | Windows 10/11 x64 (macOS and Linux have not been tested) |
+| Python | 3.10 or later (3.12 recommended) |
+| GPU | NVIDIA GPU (a CUDA 12.4 build of `llama.cpp` is expected); 8 GB VRAM or more recommended |
+| Network | Access to Hugging Face when adding or downloading models |
+| Disk | Free space for the selected model files (for example, Qwen3.5-4B Q4_K_M is about 2.7 GB) |
+| Terminal | At least 76x22; 80x24 or larger recommended |
 
-For gated models, set the `HF_TOKEN` environment variable before downloading.
+Set `HF_TOKEN` before downloading gated models. Model weights and `llama.cpp` executables are not included in this repository.
 
----
+## Installation
 
-## 2. Setup (Windows)
-
-### 2.1 Automatic setup
+### Automatic setup (Windows)
 
 ```powershell
 cd HIKARI-K
 powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
 ```
 
-`scripts/bootstrap.ps1` does the following:
+`scripts/bootstrap.ps1` creates `.venv` (using `uv` when available, otherwise `py -3.12` / `py -3` / `python`), installs `requirements.txt`, and downloads the Windows CUDA 12.4 build of `llama.cpp` **b13435** to `vendor\llama-b13435\`.
 
-1. Creates `.venv` (uses `uv` if available, otherwise `py -3.12` / `py -3` / `python`)
-2. Installs runtime dependencies from `requirements.txt`
-3. Downloads the llama.cpp **b13435** Windows CUDA 12.4 build into `vendor\llama-b13435\`
+If you run `scripts\tui.ps1` before setup and `.venv` or `llama-server.exe` is missing, it runs `scripts\bootstrap.ps1` automatically before launching the TUI.
 
-If `scripts\tui.ps1` is run before setup (`.venv` or `llama-server.exe` is
-missing), it automatically runs `scripts\bootstrap.ps1` first.
-
-### 2.2 Manual setup
+### Manual setup
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Extract the llama.cpp Windows CUDA 12.4 build and place
-`llama-server.exe` at `vendor\llama-b13435\llama-server.exe`, or specify it
-with an environment variable:
+Extract a Windows CUDA 12.4 build of `llama.cpp` and place `llama-server.exe` at `vendor\llama-b13435\llama-server.exe`, or point `HIKARI_LLAMA_SERVER` to an existing executable:
 
 ```powershell
 $env:HIKARI_LLAMA_SERVER = "C:\path\to\llama-server.exe"
 ```
 
----
+### First model
 
-## 3. Launch
+1. Launch the TUI (`scripts\tui.ps1`).
+2. Press `2` to open **Models** and select a model, for example `Qwen3.5 4B`.
+3. Press `Enter` to open **Settings**, select an uninstalled quantization row, and press `Enter`.
+4. Confirm the download with `y` or `Enter`; progress appears in the header and on the Settings screen.
+5. Press `Esc` to go back, then `1` to return to **Main**.
+6. Select the model and press `Enter` to load it; press `u` to unload.
+
+Pressing `Enter` on an uninstalled quantization from Main also opens the download confirmation.
+
+## Usage
+
+### Quick start
 
 ```powershell
+# Launch the TUI (defaults: OpenAI 8765, internal llama-server 8766, TUI sidecar 8770)
 powershell -ExecutionPolicy Bypass -File scripts\tui.ps1
-```
 
-To change ports:
-
-```powershell
+# Use custom ports (TUI sidecar / internal llama-server / OpenAI gateway)
 powershell -ExecutionPolicy Bypass -File scripts\tui.ps1 -Port 8780 -LlamaPort 8767 -OpenAiPort 8775
 ```
 
 | Port | Default | Purpose |
 |---|---:|---|
-| OpenAI-compatible gateway | 8765 | API (`/v1/*`) for external clients |
-| Internal llama-server | 8766 | Inference server started/stopped by the TUI |
-| TUI control API (sidecar) | 8770 | Local API used by the TUI |
+| OpenAI-compatible gateway | 8765 | External API (`/v1/*`) |
+| Internal `llama-server` | 8766 | Inference server started and stopped by the TUI |
+| TUI control API (sidecar) | 8770 | Local management API used by the TUI |
 
-The TUI starts the sidecar automatically and stops the managed server and the
-sidecar process tree on exit. Even if the terminal is forcefully closed, a
-parent-process watchdog in the sidecar prevents orphaned processes.
+The TUI starts the sidecar automatically and stops both the managed server and the sidecar process tree on exit. If the terminal is force-closed, parent-process monitoring in the sidecar prevents orphaned processes.
 
----
+### TUI screens and controls
 
-## 4. Download and run your first model
+#### 1 Main
 
-Since this package does not bundle model files, download one from the
-**Models** screen first.
+- Model list, selected model configuration, RAM/VRAM/RSS usage, and the system prompt.
+- `Up` / `Down`: select a model.
+- `Enter`: load the selected model. If named tunings exist for that model, a **Load Model** menu opens with the current configuration, saved named tunings, and **+ New tuning**.
+- `u`: unload the active model.
+- `n`: start a new tuning run (name input, then options).
+- `t`: switch quantization. `v`: toggle Vision ON/OFF for supported models. `o`: switch Qwen4 loop count.
+- `c` or clicking the context row: open the context-length input popup.
+- `s` or `m`: open **Settings** for the selected model.
+- `p`: edit the system prompt (`Ctrl+S` save, `Esc` cancel).
+- `2` or `Tab`: **Models** screen. `3`: **API** screen. `f`: toggle favorite. `r`: refresh. `q`: quit.
+- `PgUp` / `PgDn` / `Home` / `End`: scroll long system prompts.
 
-1. Launch the TUI
-2. Press `2` to open the **Models** screen (lists models from `models.json`)
-3. Select a model with `↑` / `↓` (e.g. `Qwen3.5 4B`)
-4. Press `Enter` to open the **Settings** screen
-5. Select a quantization row (e.g. `Q4_K_M`, shown as not installed with its size) and press `Enter`
-   - Confirm the download in the popup with `y` / `Enter`
-   - Progress is shown as `DL xx%` in the header and in the Settings screen
-6. After the download completes, press `Esc` to go back and `1` to return to Main
-7. Select the model and press `Enter` to load it (`u` to eject)
+#### 2 Models
 
-If you press `Enter` on a missing quantization in the Main screen, a download
-confirmation also appears.
+- Shows locally downloaded models, favorites, models defined in `models.json`, and local GGUF files outside `models.json`.
+- `Up` / `Down` or click: select. `Enter` or double-click: open **Settings**.
+- `a`: add a model from a Hugging Face URL. The TUI detects `.gguf` quantizations and `mmproj` files and adds them to `models.json`; if detection fails (for example, offline), the URL entry is still saved.
+- `f`: toggle favorite.
+- `d`: delete local files for the selected quantization (all shards for split GGUF). The JSON definition is kept.
+- `x`: delete the model from `models.json`. Local files are kept and remain visible as local-only.
+- `r`: refresh. `Esc`: return to Main.
 
-### Choosing models and quantizations
+#### Settings
 
-- The Settings screen lists quantizations for the model, marked as local
-  (`[ローカル]`) or missing with size (`[未導入 X GB]`).
-- You can select, save, and download any quantization.
-- Running "Re-fetch quantizations from Hugging Face" scans the repository's
-  `.gguf` files and adds quantization candidates automatically.
+Open from `2 Models` with `Enter`, or from Main with `s` / `m`.
 
----
+- Edit model ID, display name, context length, Vision ON/OFF, Qwen4 loop count, favorite flag, and Hugging Face URL.
+- Context length uses a centered text-input popup for all models (Qwen4: 4,096 to maximum; others: 256 to maximum).
+- Quantization list for all models; selecting an uninstalled quantization starts the download confirmation.
+- Actions: refresh quantizations from Hugging Face, download the selected quantization, delete local files (keeps JSON), and delete the model from JSON (keeps local files).
+- `Esc`: return to the previous screen.
 
-## 5. TUI screens and controls
+#### 3 API
 
-Header tabs switch between three persistent screens. Settings are split
-between the Settings screen and centered popup windows (text input and
-confirmation dialogs).
+- Shows the OpenAI-compatible URL, running state, and port.
+- `Enter` or click the port row to edit the port (`1..65535`); the change is applied and saved immediately.
+- Shows sidecar/internal ports, the loaded model, the `models.json` path, and available endpoints. Scroll with `PgUp` / `PgDn` or the mouse wheel.
+- `r`: refresh. `Esc`: return to Main.
 
-### 1 Main
+#### Mouse controls
 
-- Model list, selected model configuration, RAM/VRAM/RSS, system prompt
-- `↑↓`: select model / `Enter`: load / `u`: eject
-- `t`: cycle quantization / `v`: vision ON/OFF (supported models only) / `o`: Qwen4 loop toggle
-- `c` or click the context row: **context-length input popup**
-- `s` / `m`: open the Settings screen for the selected model
-- `p`: edit the system prompt (`Ctrl+S` save / `Esc` cancel)
-- `2` / `Tab`: Models screen / `3`: API screen / `f`: favorite / `r`: refresh / `q`: quit
-- `PgUp` / `PgDn` / `Home` / `End`: scroll long system prompts
+- Model list, Settings rows, API port row, tuning options, load-time tuning menu, and modal buttons are clickable.
+- Double-click a model to load it on Main or open Settings on Models.
+- The wheel scrolls models, settings, prompts, API information, and tuning menus.
+- Windows captures click/wheel events through Raw Console Input (`ReadConsoleInputW`) with QuickEdit disabled; POSIX uses SGR mouse reporting.
 
-### 2 Models (model management)
+### Local tuning
 
-- Shows models that are downloaded locally, favorited, or listed in `models.json`, plus local GGUF files not in JSON
-- `↑↓` / click: select, `Enter` / double-click: open Settings
-- `a`: **add a model from a Hugging Face URL**
-  - Example: `https://huggingface.co/unsloth/Qwen3.5-4B-GGUF`
-  - Automatically detects `.gguf` quantizations and `mmproj` in the repository and adds them to `models.json`
-  - If detection fails (offline, etc.), the URL entry is still saved and can be re-fetched later
-- `f`: toggle favorite
-- `d`: **delete local files** (selected quantization; deletes all shards of split GGUF; **keeps the JSON entry**)
-- `x`: **delete model from JSON** (**keeps local files**; remaining files appear as local-only)
-- `r`: refresh / `Esc`: back to Main
+Tuning data lives in the local `tuning.json` at the project root (gitignored by default). Set `HIKARI_TUNING_JSON` to use another path. Writes are atomic, keep `tuning.json.bak`, and attempt recovery from `.bak` when the main file is corrupt.
 
-### Settings (model settings screen)
+Profile resolution order for model launch:
 
-Open with `Enter` from `2 Models`, or `s` / `m` in Main.
+1. Explicit named tuning (`tuning_name`): saved target and configuration are applied as-is.
+2. Manual profile: takes priority over automatic profiles; applies with a warning when created on different hardware.
+3. Automatic profile: applies only when hardware, model/engine artifact fingerprint, and context match.
+4. Portable baseline: built into the code so a fresh machine can run without local tuning data.
 
-- **Model ID**: text edit (saved to JSON; renaming updates the model ID)
-- **Display name**: text edit
-- **Context length**: **text input in a centered popup** for every model
-  - Qwen4: 4,096 to max / others: 256 to max
-- **Vision**: radio buttons `● ON / ○ OFF` for supported models (shows unsupported for others)
-- **Loop count**: configurable for Qwen4 only
-- **Favorite**: `● ON / ○ OFF`
-- **HF URL**: text edit (used when re-fetching quantizations)
-- **Quantization list**: selectable for every model; choosing a missing one prompts to download
-- **Actions**:
-  - Re-fetch quantizations from Hugging Face
-  - Download the selected quantization
-  - Delete local files for the selected quantization (JSON remains)
-  - Delete this model from JSON (local files remain)
-- `Esc`: back to the previous screen
+Starting a tuning run from the TUI:
 
-### 3 API
+1. On Main, press `n` and enter a name (up to 80 characters).
+2. Choose a level: `light`, `medium`, or `full` (default `medium`). Use `1`/`2`/`3`, arrow keys, or click; toggle `Search context and quantization too (speed first)` with `v`, `t`, or Space.
+3. Press `Enter` to start. If a model is loaded, confirm stopping it first.
+4. The header shows tuning progress and `n` asks for confirmation to cancel. Completed runs are saved to `named_tunings`.
+5. When loading a model that has named tunings, select a saved tuning from the load menu, or choose **+ New tuning** (`a` / `+`) to start a new run.
 
-- Shows the OpenAI-compatible API URL, status, and port
-- `Enter` / click to edit the port as text (`1..65535`, applied and saved immediately)
-- Shows sidecar API / internal llama ports, loaded model, `models.json` path,
-  and available endpoints (`PgUp/PgDn` or mouse wheel to scroll)
-- `r`: refresh / `Esc`: back to Main
+Search levels are bounded as follows:
 
-### Mouse controls
+| Level | Candidate limit (Qwen4 / standard) | Finalists |
+|---|---:|---:|
+| `light` | 4 / 4 | 2 |
+| `medium` | 8 / 8 | 3 |
+| `full` | 36 / 28 | 4 |
 
-- Model list, Settings rows, API port row, and modal buttons: click to operate
-- Double-click model: load in Main, open Settings in Models
-- Mouse wheel: move model selection, move settings rows, scroll prompt/API lists
-- On Windows, clicks and wheel events are read via Raw Console Input
-  (`ReadConsoleInputW`) with QuickEdit disabled. POSIX uses SGR mouse reporting.
+`Search context and quantization too` compares the current quantization/context with available alternatives and prioritizes speed, so it can choose a smaller context or a different quantization. Leave it off when you need a fixed long context. Each candidate runs on an isolated localhost port; failed or OOM candidates are skipped, and finalists are re-measured on fresh launches. Automatic profiles are not overwritten by worse results on matching hardware/artifacts.
 
----
+CLI equivalent (`scripts/tune.py`):
 
-## 6. models.json (model definitions / download sources)
+```powershell
+# List tuning targets and show the resolved profile
+.\.venv\Scripts\python.exe scripts\tune.py list
+.\.venv\Scripts\python.exe scripts\tune.py show --preset 1
 
-`models.json` lives at the project root and stores the model list, Hugging Face
-URLs, quantization files, destination sizes, favorites, context length, vision
-ON/OFF, and selected quantizations. All changes from the TUI/API are saved to
-this file.
+# Start a tuning run (local process, or through a running TUI sidecar)
+.\.venv\Scripts\python.exe scripts\tune.py start --preset 1 --mode light
+.\.venv\Scripts\python.exe scripts\tune.py start --preset 1 --mode medium --search-variants --name "My Fast Tune"
+.\.venv\Scripts\python.exe scripts\tune.py start --preset 1 --mode light --api http://127.0.0.1:8770 --yes
 
-- Change location: `HIKARI_MODELS_JSON` environment variable
-- Add a model: TUI `2 Models` → `a` (recommended)
-- Minimal manual entry (inside the `models` array):
+# Save or reset manual profiles, check status, inspect the last run
+.\.venv\Scripts\python.exe scripts\tune.py manual --preset 1 --set cache_mib=4608 --set ubatch=2048
+.\.venv\Scripts\python.exe scripts\tune.py reset --preset 1 --which manual
+.\.venv\Scripts\python.exe scripts\tune.py status
+.\.venv\Scripts\python.exe scripts\tune.py last
+.\.venv\Scripts\python.exe scripts\tune.py cancel
+```
+
+`start` accepts `--mode light|medium|full` (`quick` is a compatibility alias for `medium`), `--search-variants` (alias `--find-ctx-quant`), and `--name NAME` to save the result as a named tuning. Manual profiles can be saved with `--set key=value` or `--config FILE`; reset with `reset --which manual|auto|all`.
+
+### Model loading and named tunings
+
+Selecting a named tuning at load time sends its target (quantization, loop, Vision, context) and configuration directly to the server launcher. The same behavior is available through the API:
+
+```json
+POST /api/server/start
+{
+  "profile": "qwen4-35b-a3b",
+  "ctx": 131072,
+  "quant": "IQ2_XXS",
+  "vision": true,
+  "loop": 1,
+  "tuning_name": "My Fast Tune"
+}
+```
+
+If `tuning_name` is given, the saved target values override the request's quantization/loop/Vision/context and the saved configuration is applied explicitly. An unknown name returns `named tuning not found: <name>`. Without `tuning_name`, normal resolution (manual -> matching auto -> portable baseline) is used.
+
+### OpenAI-compatible API
+
+With a model loaded, connect to `http://127.0.0.1:8765/v1`. Even when no model is loaded, `/v1/models` returns `200`; inference requests return `502` (`model_not_loaded`).
+
+```powershell
+# List models
+Invoke-RestMethod http://127.0.0.1:8765/v1/models
+
+# Chat completion
+$body = @{
+  model = "qwen3.5-4b"
+  messages = @(@{ role = "user"; content = "Hello!" })
+} | ConvertTo-Json -Depth 5
+Invoke-RestMethod -Uri http://127.0.0.1:8765/v1/chat/completions `
+  -Method Post -ContentType "application/json" -Body $body
+```
+
+```python
+import requests
+
+r = requests.post(
+    "http://127.0.0.1:8765/v1/chat/completions",
+    json={
+        "model": "qwen3.5-4b",
+        "messages": [{"role": "user", "content": "Hello!"}],
+    },
+    timeout=300,
+)
+print(r.json()["choices"][0]["message"]["content"])
+```
+
+- The system prompt configured in the TUI (or `POST /api/settings/system_prompt`) is injected into `/v1/chat/completions` as a single leading `system` message. If the configured prompt is empty, it is not injected.
+- `stream: true` uses server-sent events.
+- The `model` field may use an ID from `/v1/models`, a GGUF filename, or the filename without extension; omitting it routes to the loaded model. A mismatched model returns `502`.
+- Change the OpenAI port with `-OpenAiPort`, `--openai-port`, `HIKARI_OPENAI_PORT`, or the `3 API` screen.
+- The gateway binds to `127.0.0.1` only and has no authentication. Do not expose it publicly.
+- Inference uses one model and one slot (`--parallel 1`); concurrent requests are processed sequentially.
+
+### Management and tuning API (TUI sidecar, default port 8770)
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/profiles`, `/api/models` | List models with quantizations, status, and settings |
+| GET | `/api/models/json` | Read `models.json` |
+| POST | `/api/models/json/add` | `{"url": "https://huggingface.co/..."}` add a model |
+| POST | `/api/models/json/update` | Update ID, name, HF URL, favorite, Vision, quantization, or context |
+| POST | `/api/models/json/delete` | `{"id"}` delete from JSON |
+| POST | `/api/models/quantizations/refresh` | `{"id"}` refresh quantizations from Hugging Face |
+| POST | `/api/models/download` | `{"profile": "<model-id>", "quant": "<quant>"}` |
+| POST | `/api/models/delete` | Delete local files for a quantization |
+| GET | `/api/tuning` | Targets, named tunings, entries, hardware, and status |
+| GET | `/api/tuning/status` | Tuning job status |
+| POST | `/api/tuning/start` | `{target \| key \| profile, mode, search_variants?, confirm_stop?, name?}` |
+| POST | `/api/tuning/cancel` | Cancel the running tuning job |
+| POST | `/api/tuning/manual` | `{key \| target, config, metrics?}` save a manual profile |
+| POST | `/api/tuning/reset` | Reset manual/auto profiles (`which`, optional `all: true` for all auto) |
+| POST | `/api/server/start` | Load a model; accepts `tuning_name` |
+| POST | `/api/server/stop` | Unload the active model |
+| GET | `/api/status` | Server state, resources, download progress, settings, and tuning state |
+| GET | `/api/settings` | Current API/TUI settings and default system prompt |
+
+## Configuration
+
+### `models.json`
+
+`models.json` at the project root stores model definitions, Hugging Face URLs, quantization files and sizes, favorites, context lengths, Vision flags, loop options, and selected quantizations. Changes made through the TUI or API are saved to this file. Use `HIKARI_MODELS_JSON` to point to another file.
+
+Minimal manual entry example (inside the `models` array):
 
 ```json
 {
@@ -220,198 +372,156 @@ this file.
 }
 ```
 
-After adding an entry, run "Re-fetch quantizations from Hugging Face" in the
-Settings screen to detect quantization files and `mmproj` and populate
-`quantizations`.
+After adding an entry, run `Refresh quantizations from Hugging Face` in Settings to populate `quantizations` and `mmproj` information.
 
-### Difference between deletions
+The bundled catalog defines five primary model families: Qwen3.5 4B, Ornith-1.5 9B, Qwen4 35B-A3B, Gemma 4 12B QAT, and Gemma 4 26B-A4B QAT. Qwen4 entries require the experimental native Looped-Qwen4 engine (`vendor/llama-qwen4-loop/llama-server.exe`, `vendor/looped-qwen4/looped-qwen4-loop.gguf`, shared Engram, and `mmproj`), which is not included; start with standard `llama-server` models such as Qwen3.5 4B, Ornith-1.5 9B, or Gemma 4.
+
+### Delete behavior
 
 | Action | Local files | `models.json` |
 |---|---|---|
-| Delete local files (`d` / Settings delete) | Deleted (shared Engram/mmproj kept) | **Kept** |
-| Delete from JSON (`x`) | **Kept** (appears as local-only) | Deleted |
+| Delete local (`d` or Settings delete) | Deleted (shared Engram / `mmproj` kept) | **Kept** |
+| Delete from JSON (`x` or Settings delete) | **Kept** (remains visible as local-only) | Deleted |
 
-### Note: Qwen4 Looped engine
+### `tuning.json`
 
-`models.json` also includes entries for Qwen4 35B-A3B, but those quantizations
-require the research-native Looped-Qwen4 engine
-(`vendor/llama-qwen4-loop/llama-server.exe`,
-`vendor/looped-qwen4/looped-qwen4-loop.gguf`, shared Engram, etc.).
-These are not included in this package. Start with models that run on standard
-llama-server (such as Qwen3.5 4B, Ornith-1.5 9B, Gemma 4 in `models.json`).
+Local tuning state is stored in `tuning.json` at the project root and is ignored by Git. It contains `profiles` (`manual` / `auto`) and `named_tunings`. Override the location with `HIKARI_TUNING_JSON`. Named tunings are saved with name, model ID, target, config, metrics, mode, job ID, creation time, and hardware fingerprint; saving the same model ID and name replaces that entry. Named tunings are portable data, but their settings may not suit another machine.
 
----
+### Environment variables
 
-## 7. OpenAI-compatible API
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `HIKARI_ROOT` | Optional | Project root | Override the project root used for models, logs, and relative paths |
+| `HIKARI_MODELS_JSON` | Optional | `<root>/models.json` | Path to the model catalog |
+| `HIKARI_TUNING_JSON` | Optional | `<root>/tuning.json` | Path to local tuning data |
+| `HIKARI_LLAMA_SERVER` | Optional | `vendor/llama-b13435/llama-server.exe` | Path to `llama-server.exe` |
+| `HIKARI_GUI_PORT` | Optional | `8770` | TUI sidecar port |
+| `HIKARI_OPENAI_PORT` | Optional | `8765` | OpenAI-compatible gateway port; also the default client base URL port |
+| `HIKARI_LLAMA_PORT` | Optional | `8766` | Internal `llama-server` port |
+| `HF_TOKEN` | Optional | - | Hugging Face token for gated models |
 
-With a model loaded, connect to `http://127.0.0.1:8765/v1`.
-When no model is loaded, `/v1/models` still returns 200 and inference requests
-return 502 (`model_not_loaded`).
+## Directory Structure
 
-```powershell
-# List models
-Invoke-RestMethod http://127.0.0.1:8765/v1/models
-
-# Chat completion (model must be an id from /v1/models; can be omitted)
-$body = @{
-  model = "qwen3.5-4b"
-  messages = @(@{ role = "user"; content = "Hello!" })
-} | ConvertTo-Json -Depth 5
-Invoke-RestMethod -Uri http://127.0.0.1:8765/v1/chat/completions `
-  -Method Post -ContentType "application/json" -Body $body
-```
-
-Python example:
-
-```python
-import requests
-r = requests.post(
-    "http://127.0.0.1:8765/v1/chat/completions",
-    json={"model": "qwen3.5-4b", "messages": [{"role": "user", "content": "Hello!"}]},
-    timeout=300,
-)
-print(r.json()["choices"][0]["message"]["content"])
-```
-
-- The system prompt configured in the TUI/API is automatically injected as a
-  single leading system message for `/v1/chat/completions`.
-- SSE streaming with `stream: true` is supported.
-- Change the port with `-OpenAiPort` / `--openai-port`, the `HIKARI_OPENAI_PORT`
-  environment variable, or the TUI's `3 API` screen.
-
-### Model management API (TUI sidecar: default 8770)
-
-| Method | Path | Description |
-|---|---|---|
-| GET | `/api/profiles` / `/api/models` | Model list (quantizations, status, settings) |
-| GET | `/api/models/json` | Contents of `models.json` |
-| POST | `/api/models/json/add` | `{"url": "https://huggingface.co/..."}` add model |
-| POST | `/api/models/json/update` | `{"id", "new_id"?, "name"?, "hf_url"?, "favorite"?, "vision_enabled"?, "quant"?, "ctx"?}` |
-| POST | `/api/models/json/delete` | `{"id"}` delete from JSON |
-| POST | `/api/models/quantizations/refresh` | `{"id"}` re-fetch quantizations from Hugging Face |
-| POST | `/api/models/download` | `{"profile": "<model-id>", "quant": "<quant>"}` |
-| POST | `/api/models/delete` | `{"profile": "<model-id>", "quant": "<quant>"}` delete local files |
-| POST | `/api/server/start` | `{"profile": "<model-id>", "ctx": 32768, "quant": "...", "vision": false}` |
-| POST | `/api/server/stop` | Eject the loaded model |
-| GET | `/api/status` | Server status, resources, download progress, settings |
-
----
-
-## 8. Directory layout
-
-```
+```text
 HIKARI-K/
-├─ README.md                 ← English README (this file)
-├─ README_JP.md              ← Japanese README
-├─ LICENSE                   ← MIT License (Created by Nepiiru)
-├─ THIRD_PARTY_NOTICES.md    ← Third-party library / model licenses
-├─ models.json               ← Model definitions, HF URLs, quantizations, favorites, etc.
-├─ requirements.txt          ← Runtime dependencies
-├─ pyproject.toml
-├─ src/hikari/
-│   ├─ tui.py                ← TUI implementation
-│   ├─ gui.py                ← API sidecar / OpenAI-compatible gateway
-│   ├─ model_registry.py     ← models.json I/O, HF quantization detection, CRUD
-│   ├─ model_store.py        ← Download / local delete
-│   ├─ profiles.py           ← Build runtime profiles from models.json
-│   ├─ config.py / client.py / agent.py / sandbox.py ← Core / API support
-│   └─ __init__.py
+├─ README.md                  English README
+├─ README_JP.md               Japanese README
+├─ LICENSE                    MIT License
+├─ THIRD_PARTY_NOTICES.md     Licenses for dependencies and models
+├─ models.json                Model definitions, HF URLs, quantizations, favorites, etc.
+├─ requirements.txt           Runtime dependencies
+├─ pyproject.toml             Project metadata and pytest settings
+├─ docs/
+│  └─ v1/                     Latest v1 re-measurement tables (2026-12-31)
+├─ results/
+│  └─ v1_20261231/            Raw JSON for the v1 re-measurement
 ├─ scripts/
-│   ├─ bootstrap.ps1         ← Setup (Python venv + llama.cpp download)
-│   └─ tui.ps1               ← Launch TUI
-└─ tests/                    ← Core pytest tests for TUI (no model files needed)
+│  ├─ bootstrap.ps1           Setup (venv + llama.cpp download)
+│  ├─ tui.ps1                 Launch the TUI
+│  └─ tune.py                 Local tuning CLI
+├─ src/hikari/
+│  ├─ tui.py                  TUI application, popups, mouse/keyboard input
+│  ├─ gui.py                  API sidecar / OpenAI-compatible gateway / server manager
+│  ├─ launch.py               Portable baselines and launch argument construction
+│  ├─ tuning.py               Tuning store, hardware/artifact fingerprints, resolution
+│  ├─ tuner.py                Isolated candidate runs and automatic tuning jobs
+│  ├─ qwen4_tuning.py         Generic Qwen4 warmup prompts
+│  ├─ model_registry.py       models.json I/O, HF quantization detection, CRUD
+│  ├─ model_store.py          Downloads and local deletion
+│  ├─ profiles.py             Runtime profiles generated from models.json
+│  ├─ config.py / client.py / agent.py / sandbox.py
+│  └─ __init__.py
+├─ test-results/              Earlier matrix test artifacts
+├─ tests/                     pytest suite (models and llama.cpp not required)
+└─ tests/fixtures/            Portable test fixtures
 ```
 
-Generated at runtime (not included in the package):
-`models/` (GGUF), `vendor/` (llama.cpp, etc.), `.venv/`, `logs/`.
+Generated at runtime and not distributed: `models/` (GGUF), `vendor/` (`llama.cpp`, etc.), `.venv/`, `logs/`, and `tuning.json`.
 
----
-
-## 9. Tests
+## Development & Testing
 
 ```powershell
+# Install test dependency (runtime dependencies come from requirements.txt)
 .\.venv\Scripts\python.exe -m pip install pytest
+
+# Run the full test suite
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Core tests for the TUI, model management, and API sidecar are included.
-They run without model files (downloads are mocked).
+Current result on the test environment: **124 passed**. Tests cover the TUI, model registry and store, API gateway, Qwen4 configuration, local tuning store/resolver, automatic tuner, tuning HTTP API, tuning CLI, and named tuning selection at load time. They run without real model weights or `llama.cpp`; file-existence checks use empty placeholders created and removed by the test fixture, and tuning state is isolated with temporary files.
 
-### Performance highlights (best measured results only)
+Validation reference:
 
-| Model | Best configuration | Best decode speed |
-|---|---|---:|
-| Qwen4 35B-A3B | IQ2_XXS · loop 1 · Vision ON, 65,536 ctx | **54.3 tok/s** (image) / **41.2 tok/s** (text) |
-| Qwen4 35B-A3B | IQ2_XXS · loop 1 · Vision ON, 131,072 ctx | **46.6 tok/s** (image) / **30.6 tok/s** (text) |
-| Qwen4 35B-A3B | IQ2_XXS · loop 1 · Text, 8,192 ctx | **52.9 tok/s** |
-| Qwen3.5 4B | Q4_K_M, 65,536 ctx | **114.6 tok/s** |
-| Ornith-1.5 9B | Q4_K_M, 65,536 ctx | **72.5 tok/s** |
-| Gemma 4 12B QAT | Q4_0, 8,192 ctx | **21.2 tok/s** |
-| Gemma 4 26B-A4B QAT | Q4_0, 8,192 ctx | **32.8 tok/s** |
+- `pytest -q`: 124 passed
+- Python: 3.12 (project requires 3.10+)
+- Runtime: Windows 10 Pro 22H2, `llama.cpp` b13435 CUDA 12.4
+- No Web search was used for code or test validation.
 
-Average per-token **decode** speed of the best warmed-up run on the test machine (RTX 2080 SUPER 8GB, i3-12100F, 16.9 GB RAM). Image encoding/prefill is excluded: in the vision test, images run after the text prompts (warm cache) and image encoding adds roughly 8–37 s per image, so vision runs take longer overall (e.g., at 131,072 ctx: 62.97 s with images vs 14.02 s text-only, for 5 prompts vs 3).
-Full matrix and raw JSON: [TEST_RESULTS.md](TEST_RESULTS.md) ([Japanese](TEST_RESULTS_JP.md)) — 29 base configurations plus the Qwen4 IQ2_XXS loop 1 re-measurement.
+## Roadmap
 
----
+- [x] TUI model management, loading, resource monitoring, and system prompt editing
+- [x] OpenAI-compatible API gateway with streaming
+- [x] Local tuning storage, manual/auto resolution, isolated automatic tuning jobs
+- [x] Named tuning selection at model load and `n` new-tuning flow
+- [x] Qwen4 Vision/loop configuration and memory-saving tuning support
+- [x] v1 re-measurement tables and raw result JSON
+- [ ] Validate automatic tuning end-to-end on more hardware configurations
+- [ ] Expand public documentation and examples for custom model catalogs
+- [ ] Further packaging and setup automation
 
-## 10. Troubleshooting
+Known limitations: Qwen4 looped-engine files are separate and not bundled; prompt benchmarks are short/medium and not full-context stress tests; system RAM and speed vary with hardware, caches, and background applications.
 
-- **`HIKARI-K sidecar を起動できません` (cannot start sidecar)**: Check
-  `logs/tui_sidecar.err.log` and make sure ports 8770 / 8765 are not in use.
-- **`llama-server.exe` not found / fails to start**: Place
-  `llama-server.exe` at `vendor/llama-b13435/llama-server.exe` or set
-  `HIKARI_LLAMA_SERVER`. On failure, the TUI footer shows the tail of the log.
-- **`端末サイズが小さすぎます` (terminal too small)**: Enlarge the terminal to
-  at least `76x22` (`80x24` or larger recommended). It redraws automatically
-  when resized.
-- **Model stays `missing`**: Select a quantization in Models → Settings and
-  download it, or run "Re-fetch quantizations from Hugging Face".
-- **Some models do not work**: Models exceeding 8GB VRAM cannot be loaded.
-  Start with `Qwen3.5 4B` (Q4_K_M, about 2.7GB).
-- **API `model` name**: If you renamed the model ID in TUI Settings, use the
-  current ID shown by `/v1/models`.
+## Contributing
 
----
+Bug reports, feature requests, and pull requests are welcome.
 
-## 11. License / Notes
+1. Fork this repository.
+2. Create a feature branch (`git checkout -b feature/amazing-feature`).
+3. Commit your changes (`git commit -m 'Add some amazing feature'`).
+4. Push the branch (`git push origin feature/amazing-feature`).
+5. Open a pull request.
 
-- Code: **MIT License** — Created by Nepiiru / Copyright (c) 2026 Nepiiru (`LICENSE`)
-- Main dependencies (see `THIRD_PARTY_NOTICES.md` for details):
-  - `requests` — Apache-2.0
-  - `rich` — MIT
-  - `psutil` — BSD-3-Clause
-  - `huggingface_hub` — Apache-2.0
-  - `pytest` (tests only) — MIT
-  - Python — PSF-2.0
-  - llama.cpp (downloaded separately) — MIT
-- Model weights have their own licenses (e.g. Qwen3.5-4B: Apache-2.0,
-  Ornith 1.5 9B: MIT). Check each model's Hugging Face page.
-- This package is intended for local use. The API binds only to `127.0.0.1`
-  and has no authentication. Do not expose it externally.
-- Inference runs one model / one slot (`--parallel 1`); concurrent requests are
-  processed sequentially.
+Please include reproduction steps, hardware/software details, and whether a change affects the TUI, API, tuning, or model catalog. See [Issues](https://github.com/nepiiru-brand/HIKARI-K/issues) for open issues and feature requests.
 
----
+## License
 
-## 12. Project environment
+This project is licensed under the **MIT License**.
 
-- This project was developed on the following hardware:
+- **Full License Text (in this repository)**: [LICENSE](./LICENSE)
+- **LICENSE file on GitHub**: `https://github.com/nepiiru-brand/HIKARI-K/blob/main/LICENSE`
+- **About MIT License (Open Source Initiative)**: <https://opensource.org/licenses/MIT>
 
-| Component | Hardware | Notes |
-|:-:|:-:|:-:|
-| CPU | Intel(R) Core(TM) i3-12100F | - |
-| MEMORY | Crucial 8GB DDR4-2400MT | - |
-| SATA | SSD, HDD | 2.3TB |
-| USB | USB Memory | 466GB |
-| GPU 0 | NVIDIA GeForce RTX 2080 SUPER | 8GB |
-| GPU 1 | NVIDIA GeForce GTX 1650 | 4GB |
-| POWER | CORSAIR RM750 | 750W |
-| OS | Windows 10 Pro | 22H2 |
+```text
+MIT License
 
-- Tests were run under the following conditions:
-  - Monitor connected to `GPU 1`
-  - Other applications closed
+Copyright (c) 2026 Nepiiru
 
----
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-[Japanese version](README_JP.md)
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Third-party dependencies and model weights have their own licenses. See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) and the Hugging Face model card for each model you download.
+
+## Author & Contact
+
+- **Author**: Nepiiru
+- **GitHub**: [@nepiiru-brand](https://github.com/nepiiru-brand)
+- **Repository**: [nepiiru-brand/HIKARI-K](https://github.com/nepiiru-brand/HIKARI-K)
+- **Issues**: [GitHub Issues](https://github.com/nepiiru-brand/HIKARI-K/issues)
+
+[日本語版](README_JP.md)

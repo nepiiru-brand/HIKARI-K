@@ -958,12 +958,6 @@
       "kv_gather_text": true,
       "kv_gather_vision": true,
       "cache_mib_vision_long": 3584,
-      "cache_mib_vision_long_loop1": 4608,
-      "batch_vision_long_loop1": 8192,
-      "env_vision_long_loop1": [
-        "LLAMA_LM_HOST_FAST=1",
-        "GGML_CUDA_HC_PROMPT_FUSE=1"
-      ],
       "loop": 3,
       "ctx": 163840
     },
@@ -978,9 +972,6 @@
       "kv_gather_text": true,
       "kv_gather_vision": true,
       "cache_mib_vision_long": 4096,
-      "cache_mib_vision_long_loop1": 0,
-      "batch_vision_long_loop1": 0,
-      "env_vision_long_loop1": [],
       "loop": 2,
       "ctx": 163840
     }

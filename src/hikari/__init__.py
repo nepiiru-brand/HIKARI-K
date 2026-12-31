@@ -1,2 +1,2 @@
-"""HIKARI-K: an 8GB-VRAM-native long-context coding agent (262K edition)."""
+"""HIKARI-K: a local LLM TUI, tuning system, and OpenAI-compatible API."""
 __version__ = "0.4.0"

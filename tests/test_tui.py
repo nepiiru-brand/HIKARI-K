@@ -1,4 +1,8 @@
+import copy
+import json
 import os
+import threading
+import time
 
 import pytest
 from rich.console import Console
@@ -752,3 +756,875 @@ def test_ctx_popup_overlays_current_screen_and_is_clickable():
     app.console.print(app.render())
     text2 = app.console.export_text(clear=True)
     assert "MODEL SETTINGS" in text2 and "コンテキスト長" in text2
+
+
+# ---------------------------------------------------------------------------
+# tuning (Main "n" dialog)
+# ---------------------------------------------------------------------------
+T1 = "qwen4-35b-a3b|IQ2_XXS|loop1|vision-on|ctx131072"
+T2 = "qwen4-35b-a3b|IQ2_XXS|loop1|vision-off|ctx131072"
+T3 = "qwen4-35b-a3b|IQ1_S|loop3|vision-off|ctx131072"
+TSTD = "qwen3.5-4b|Q4_K_M|loop1|vision-off|ctx262144"
+
+
+class _TuningClient:
+    def __init__(self):
+        self.posts = []
+        self.gets = []
+        self.responses = {}
+
+    def post(self, path, payload, timeout=20.0):
+        self.posts.append((path, copy.deepcopy(dict(payload))))
+        if path in self.responses:
+            res = self.responses[path]
+            return res(payload) if callable(res) else copy.deepcopy(res)
+        return {"ok": True}
+
+    def get(self, path, timeout=2.0):
+        self.gets.append(path)
+        if path in self.responses:
+            res = self.responses[path]
+            return res() if callable(res) else copy.deepcopy(res)
+        return {}
+
+
+class _PollClient:
+    def __init__(self):
+        self.gets = []
+        self.status_data = {
+            "server": {"running": False, "starting": False},
+            "tuning": {"running": False, "job": None},
+        }
+        self.tuning_data = {"targets": [], "entries": {}}
+        self.on_get = None
+
+    def get(self, path, timeout=None):
+        self.gets.append(path)
+        if path == "/api/status":
+            data = copy.deepcopy(self.status_data)
+        elif path == "/api/profiles":
+            data = {"profiles": []}
+        elif path == "/api/tuning":
+            data = copy.deepcopy(self.tuning_data)
+        else:
+            data = {}
+        if self.on_get is not None:
+            self.on_get(path, data)
+        return data
+
+
+def _tuning_target(key, *, kind=None, title=""):
+    model_id, quant, loop_part, vision_part, ctx_part = key.split("|")
+    if kind is None:
+        kind = "qwen4" if model_id.startswith("qwen4") else "standard"
+    return {
+        "key": key,
+        "model_id": model_id,
+        "quant": quant,
+        "loop": int(loop_part[len("loop"):]),
+        "vision": vision_part == "vision-on",
+        "ctx": int(ctx_part[len("ctx"):]),
+        "kind": kind,
+        "title": title or key,
+    }
+
+
+def _baseline_config_for(key):
+    if key.startswith("qwen4"):
+        return {
+            "cache_mib": 3584, "batch": 4096, "ubatch": 4096, "threads": 8,
+            "device": "CUDA0", "mmproj_device": "CPU",
+        }
+    return {"batch": 512, "ubatch": 128, "threads": 4}
+
+
+def _tuning_payload(*, entries=None, targets=None, status=None, last_run=None, **extra):
+    if targets is None:
+        targets = [
+            _tuning_target(key, title=f"Target {i}")
+            for i, key in enumerate((T1, T2, T3, TSTD), 1)
+        ]
+    keys = [str(t.get("key") or "") for t in targets if isinstance(t, dict)]
+    entries = copy.deepcopy(entries or {})
+    for key in keys:
+        if not key or key in entries:
+            continue
+        base = _baseline_config_for(key)
+        target = next((dict(t) for t in targets if isinstance(t, dict) and t.get("key") == key), {"key": key})
+        entries[key] = {
+            "key": key,
+            "target": target,
+            "auto": None,
+            "manual": None,
+            "active_source": "baseline",
+            "auto_ok": False,
+            "manual_ok": False,
+            "manual_errors": [],
+            "warnings": [],
+            "metrics": None,
+            "baseline": copy.deepcopy(base),
+            "config": copy.deepcopy(base),
+            "artifact_fingerprint": "art-1",
+        }
+    payload = {
+        "path": "tuning.json",
+        "exists": True,
+        "hardware": {
+            "fingerprint": "hw-tui", "cpu": "Test CPU", "cpu_threads": 8,
+            "ram_total_gb": 16.0,
+            "gpus": [{"index": 0, "name": "RTX 2080 SUPER", "vram_total_mib": 8192}],
+        },
+        "targets": targets,
+        "entries": entries,
+        "store_warnings": [],
+        "status": status if status is not None else {"running": False, "job": None},
+        "last_run": last_run,
+        "logs_dir": "logs/tuning",
+    }
+    payload.update(extra)
+    return payload
+
+
+def _tuning_app(client=None):
+    client = client or _TuningClient()
+    console = Console(record=True, width=120, height=36, force_terminal=True, color_system=None)
+    app = tui.TuiApp(client, console)
+    app.profiles = [_qwen4_profile(), _static_profile()]
+    app._ensure_configs()
+    app.settings = {
+        "system_prompt": "hello",
+        "openai_url": "http://127.0.0.1:8765/v1",
+        "openai_running": True,
+        "openai_port": 8765,
+        "gui_port": 8770,
+        "llama_port": 8766,
+    }
+    app.status = {
+        "server": {"running": False, "starting": False, "profile": "", "options": {}, "ctx": 0},
+        "system": {
+            "ram_total_gb": 16.0, "ram_used_gb": 8.0, "ram_pct": 50.0,
+            "server_rss_mb": None, "cpu_pct": 5.0, "gpu": [],
+        },
+        "download": None,
+    }
+    app._polls = []
+    app.request_poll = lambda profiles=False, tuning=False: app._polls.append((profiles, tuning))
+    return app, client
+
+
+def _set_target_t1(app):
+    app.configs["qwen4-35b-a3b"].update({
+        "quant": "IQ2_XXS", "loop": 1, "vision": True, "ctx": 131072,
+    })
+    app.selected = 0
+
+
+def _open_tuning_modal(app, *, level=None, variants=False, name="Test Tune"):
+    app.handle_key("n")
+    assert app.modal and app.modal["kind"] == "input"
+    assert app.modal["title"] == "新規チューニング作成"
+    app.handle_key("<ctrl-u>")
+    for ch in name:
+        app.handle_key(ch)
+    app.handle_key("<enter>")
+    assert app.modal and app.modal["kind"] == "tuning_options"
+    if level:
+        app.handle_key({"light": "1", "medium": "2", "full": "3"}[level])
+    if variants:
+        app.handle_key("v")
+    return app.modal
+
+
+def test_tui_main_tuning_dialog_options_and_summary():
+    app, client = _tuning_app()
+    payload = _tuning_payload()
+    metrics = {"decode_tok_s_avg": 64.2, "decode_tok_s_min": 58.3}
+    payload["entries"][T1].update({
+        "manual": {
+            "config": {"cache_mib": 4608, "batch": 4096, "ubatch": 2048, "threads": 8},
+            "metrics": metrics,
+            "hardware_fingerprint": "hw-tui",
+        },
+        "active_source": "manual",
+        "manual_ok": True,
+        "metrics": metrics,
+        "config": {"cache_mib": 4608, "batch": 4096, "ubatch": 2048, "threads": 8},
+    })
+    app.tuning = payload
+    _set_target_t1(app)
+    app.view = "main"
+    app.console.print(app.render())
+    text = app.console.export_text(clear=True)
+    assert "1 Main" in text and "2 Models" in text and "3 API" in text
+    assert "4 Tuning" not in text
+    assert "n チューニング" in text
+    assert "チューニング [n]: [手動]" in text
+    assert "64.20 tok/s" in text
+    assert "cache4608" in text and "batch4096" in text
+
+    # Clicking the Main tuning line / footer token starts new tuning (name input).
+    app.render()
+    x, y = _click_target(app, "open_tuning")
+    app.handle_key(f"<click:{x}:{y}>")
+    assert app.modal and app.modal["kind"] == "input"
+    assert app.modal["title"] == "新規チューニング作成"
+    app.handle_key("<esc>")
+    assert app.modal is None
+
+    # Key "4" no longer switches tabs; "n" opens the name input dialog.
+    app.handle_key("4")
+    assert app.view == "main" and app.modal is None
+    app.handle_key("n")
+    assert app.view == "main"
+    assert app.modal and app.modal["kind"] == "input"
+    assert app.modal["title"] == "新規チューニング作成"
+    assert app.modal["buffer"] == "qwen4-35b-a3b IQ2_XXS loop1 Vision ON ctx131072"
+    assert "チューニング名" in app.modal["hint"]
+    # Empty and too-long names are rejected without closing the dialog.
+    app.handle_key("<ctrl-u>")
+    app.handle_key("<enter>")
+    assert app.modal and app.modal["kind"] == "input"
+    assert "チューニング名を入力してください" in app.modal.get("error", "")
+    app.handle_key("<ctrl-u>")
+    for ch in "x" * 81:
+        app.handle_key(ch)
+    app.handle_key("<enter>")
+    assert app.modal and app.modal["kind"] == "input"
+    assert "80文字以内" in app.modal.get("error", "")
+    # Type a custom name and continue to the options dialog.
+    app.handle_key("<ctrl-u>")
+    for ch in "My Qwen4 Tune":
+        app.handle_key(ch)
+    app.handle_key("<enter>")
+    assert app.modal and app.modal["kind"] == "tuning_options"
+    assert app.modal["level"] == "medium"
+    assert app.modal["search_variants"] is False
+    assert app.modal["title"] == "モデルをチューニング"
+    assert app.modal["name"] == "My Qwen4 Tune"
+    assert app.modal["target"]["key"] == T1
+    app.console.print(app.render())
+    text = app.console.export_text(clear=True)
+    for needle in (
+        "モデルをチューニング", "対象:", "名前: My Qwen4 Tune", T1,
+        "light", "medium", "full", "ctx・量子化も探索", "開始", "キャンセル",
+        "選択中の量子化・ctx の設定のみを探索します",
+    ):
+        assert needle in text, needle
+
+    # Keyboard: 1/2/3 select levels, arrows cycle, v/t toggle variant search.
+    app.handle_key("1")
+    assert app.modal["level"] == "light"
+    app.handle_key("3")
+    assert app.modal["level"] == "full"
+    app.handle_key("<left>")
+    assert app.modal["level"] == "medium"
+    app.handle_key("<right>")
+    assert app.modal["level"] == "full"
+    app.handle_key("<up>")
+    assert app.modal["level"] == "medium"
+    app.handle_key("<down>")
+    assert app.modal["level"] == "full"
+    app.handle_key("v")
+    assert app.modal["search_variants"] is True
+    app.handle_key("t")
+    assert app.modal["search_variants"] is False
+    app.handle_key("v")
+    assert app.modal["search_variants"] is True
+    app.console.print(app.render())
+    text = app.console.export_text(clear=True)
+    assert "[x] ctx・量子化も探索" in text
+    assert "現在の量子化・ctx に加えて候補を比較します" in text
+
+    # Mouse: click level and checkbox, then 80x24 fits.
+    app.render()
+    x, y = _click_target(app, "modal_tune_level", "light")
+    app.handle_key(f"<click:{x}:{y}>")
+    assert app.modal["level"] == "light"
+    app.render()
+    x, y = _click_target(app, "modal_tune_toggle")
+    app.handle_key(f"<click:{x}:{y}>")
+    assert app.modal["search_variants"] is False
+    app.console = Console(record=True, width=80, height=24, force_terminal=True, color_system=None)
+    app.console.print(app.render())
+    small = app.console.export_text(clear=True)
+    assert "モデルをチューニング" in small and "light" in small and "開始" in small
+    lines = small.splitlines()
+    assert len(lines) <= 24
+    assert max(len(line) for line in lines) <= 80
+    assert any(c[4] == "modal_tune_start" for c in app._clickables)
+    assert any(c[4] == "modal_cancel" for c in app._clickables)
+
+    # Esc cancels without posting.
+    app.handle_key("<esc>")
+    assert app.modal is None and client.posts == []
+    app.handle_key("n")
+    assert app.modal and app.modal["kind"] == "input"
+    app.handle_key("<esc>")
+    assert app.modal is None and client.posts == []
+    assert app.notice == "キャンセルしました"
+
+    # No selected model and no targets -> error notice, no dialog.
+    saved_profiles = app.profiles
+    saved_tuning = app.tuning
+    app.profiles = []
+    app.tuning = {}
+    app.handle_key("n")
+    assert app.modal is None
+    assert "チューニングするモデルが選択されていません" in app.notice
+    app.profiles = saved_profiles
+    app.tuning = saved_tuning
+
+
+def test_tui_load_tuning_selection_menu_and_named_load():
+    app, client = _tuning_app()
+    app.tuning = _tuning_payload()
+    _set_target_t1(app)
+    app.view = "main"
+    named = {
+        "name": "Fast Config",
+        "model_id": "qwen4-35b-a3b",
+        "target": {
+            "key": "qwen4-35b-a3b|IQ1_S|loop2|vision-off|ctx65536",
+            "model_id": "qwen4-35b-a3b", "quant": "IQ1_S", "loop": 2,
+            "vision": False, "ctx": 65536, "kind": "qwen4",
+            "title": "Qwen4 IQ1_S loop2 ctx65536",
+        },
+        "config": {"cache_mib": 2048},
+        "metrics": {"decode_tok_s_avg": 55.5, "decode_tok_s_min": 52.0},
+    }
+    app.tuning["named_tunings"] = [named]
+    client.responses["/api/server/start"] = {"ok": True}
+    client.posts.clear()
+    app._polls.clear()
+
+    # Loading a model with named tunings opens the load-time selection modal.
+    app.load_selected()
+    assert app.modal and app.modal["kind"] == "load_tuning_menu"
+    assert app.modal["profile_name"] == "qwen4-35b-a3b"
+    items = app.modal["items"]
+    assert [i["name"] for i in items] == ["Fast Config"]
+    app.console.print(app.render())
+    text = app.console.export_text(clear=True)
+    for needle in (
+        "モデルをロード", "ロードするチューニングを選択:",
+        "現在の設定でロード（チューニングなし）", "Fast Config",
+        "[IQ1_S · ctx65536 · 55.50 tok/s (min 52.00)]",
+        "＋ 新規作成（チューニング開始）", "キャンセル",
+    ):
+        assert needle in text, needle
+    assert app.modal["index"] == 0
+    app.handle_key("<up>")
+    assert app.modal["index"] == 2
+    app.handle_key("<down>")
+    assert app.modal["index"] == 0
+    app.handle_key("<down>")
+    assert app.modal["index"] == 1
+    # Enter on the named tuning applies its target and loads with tuning_name.
+    app.handle_key("<enter>")
+    assert app.modal is None
+    assert app.configs["qwen4-35b-a3b"]["quant"] == "IQ1_S"
+    assert app.configs["qwen4-35b-a3b"]["loop"] == 2
+    assert app.configs["qwen4-35b-a3b"]["vision"] is False
+    assert app.configs["qwen4-35b-a3b"]["ctx"] == 65536
+    assert client.posts[-1] == ("/api/server/start", {
+        "profile": "qwen4-35b-a3b", "ctx": 65536,
+        "quant": "IQ1_S", "vision": False, "loop": 2,
+        "tuning_name": "Fast Config",
+    })
+    assert "Fast Config" in app.notice
+    assert app._awaiting_load is True
+
+    # Current-config row loads without tuning_name.
+    _set_target_t1(app)
+    app.status["server"] = {"running": False, "starting": False, "profile": "", "options": {}, "ctx": 0}
+    app.load_selected()
+    assert app.modal and app.modal["kind"] == "load_tuning_menu"
+    app.handle_key("<enter>")  # index 0
+    assert app.modal is None
+    assert client.posts[-1] == ("/api/server/start", {
+        "profile": "qwen4-35b-a3b", "ctx": 131072,
+        "quant": "IQ2_XXS", "vision": True, "loop": 1,
+    })
+    assert "tuning_name" not in client.posts[-1][1]
+
+    # Mouse click on named row performs the named load.
+    app.status["server"] = {"running": False, "starting": False, "profile": "", "options": {}, "ctx": 0}
+    app.load_selected()
+    app.render()
+    x, y = _click_target(app, "modal_load_select", 1)
+    app.handle_key(f"<click:{x}:{y}>")
+    assert client.posts[-1][1]["tuning_name"] == "Fast Config"
+    assert client.posts[-1][1]["quant"] == "IQ1_S"
+
+    # Last row starts new tuning (name input); Esc cancels back to Main.
+    app.status["server"] = {"running": False, "starting": False, "profile": "", "options": {}, "ctx": 0}
+    app.load_selected()
+    assert app.modal["kind"] == "load_tuning_menu"
+    app.modal["index"] = 2
+    app.handle_key("<enter>")
+    assert app.modal and app.modal["kind"] == "input"
+    assert app.modal["title"] == "新規チューニング作成"
+    app.handle_key("<esc>")
+    assert app.modal is None
+    app.load_selected()
+    app.handle_key("a")
+    assert app.modal and app.modal["kind"] == "input"
+    app.handle_key("<esc>")
+    assert app.modal is None
+
+    # 80x24 layout fits.
+    app.console = Console(record=True, width=80, height=24, force_terminal=True, color_system=None)
+    app.load_selected()
+    app.console.print(app.render())
+    small = app.console.export_text(clear=True)
+    lines = small.splitlines()
+    assert len(lines) <= 24 and max(len(line) for line in lines) <= 80
+    assert "Fast Config" in small
+    app.handle_key("<esc>")
+
+    # Named tunings for another model do not trigger the modal.
+    app.selected = 1
+    client.posts.clear()
+    app.load_selected()
+    assert app.modal is None
+    assert client.posts[-1][0] == "/api/server/start"
+    assert "tuning_name" not in client.posts[-1][1]
+
+
+def test_tui_main_tuning_start_confirm_cancel_and_errors():
+    app, client = _tuning_app()
+    app.tuning = _tuning_payload()
+    _set_target_t1(app)
+    app.view = "main"
+    target0 = app._profile_tuning_target()
+    assert target0["key"] == T1
+
+    client.responses["/api/tuning/start"] = {
+        "ok": True, "running": True,
+        "job": {"id": "j1", "state": "running", "mode": "light",
+                "total_screen": 4, "completed_screen": 1},
+    }
+    _open_tuning_modal(app, level="light", variants=True)
+    app._polls.clear()
+    app.handle_key("<enter>")
+    assert app.modal is None
+    assert client.posts[-1] == ("/api/tuning/start", {
+        "target": target0, "mode": "light",
+        "confirm_stop": False, "search_variants": True,
+        "name": "Test Tune",
+    })
+    assert app.tuning_status["running"] is True
+    assert app.notice == "自動チューニング（light・ctx/量子化探索）を開始しました"
+    assert app.notice_kind == "ok"
+    assert app._polls[-1] == (False, True)
+    app.console.print(app._header_panel())
+    header = app.console.export_text(clear=True)
+    assert "Tuning…" in header and "light" in header and "1/4" in header
+
+    # Immediate finished response.
+    app.tuning_status = {}
+    app._prev_tuning_run = {}
+    client.responses["/api/tuning/start"] = {
+        "ok": True, "running": False, "job": {"id": "j2", "state": "done"}}
+    _open_tuning_modal(app, level="medium", variants=False)
+    app.handle_key("<enter>")
+    assert client.posts[-1][1]["mode"] == "medium"
+    assert client.posts[-1][1]["search_variants"] is False
+    assert app.notice == "自動チューニングを開始しました"
+
+    # needs_confirmation opens the confirm modal and resends confirm_stop.
+    app.tuning_status = {}
+    app._prev_tuning_run = {}
+    confirm_calls = []
+    def start_confirm(payload):
+        confirm_calls.append(copy.deepcopy(payload))
+        if len(confirm_calls) == 1:
+            return {"ok": False, "needs_confirmation": True, "loaded": True, "error": "confirm"}
+        return {"ok": True, "running": True, "job": {"id": "j3", "state": "running"}}
+    client.responses["/api/tuning/start"] = start_confirm
+    _open_tuning_modal(app, level="full", variants=True)
+    app.handle_key("<enter>")
+    assert len(confirm_calls) == 1 and confirm_calls[0]["confirm_stop"] is False
+    assert app.modal and app.modal["kind"] == "confirm"
+    assert app.modal["title"] == "自動チューニング開始"
+    assert "full" in app.modal["message"]
+    assert "ctx・量子化探索" in app.modal["message"]
+    assert target0["title"] in app.modal["message"]
+    assert "名前: Test Tune" in app.modal["message"]
+    app.handle_key("y")
+    assert len(confirm_calls) == 2
+    assert confirm_calls[1]["confirm_stop"] is True
+    assert confirm_calls[1]["mode"] == "full" and confirm_calls[1]["search_variants"] is True
+    assert "full・ctx/量子化探索" in app.notice
+
+    # Loaded server (local state) asks before posting.
+    app.tuning_status = {}
+    app._prev_tuning_run = {}
+    client.responses["/api/tuning/start"] = {
+        "ok": True, "running": True, "job": {"id": "j4", "state": "running"}}
+    app.status["server"] = {"running": True, "starting": False, "profile": "", "options": {}, "ctx": 0}
+    posts_before = len(client.posts)
+    _open_tuning_modal(app, level="light", variants=False)
+    app.handle_key("<enter>")
+    assert app.modal and app.modal["kind"] == "confirm"
+    assert "light" in app.modal["message"] and target0["title"] in app.modal["message"]
+    assert len(client.posts) == posts_before
+    app.handle_key("n")
+    assert app.modal is None and len(client.posts) == posts_before
+    _open_tuning_modal(app, level="light", variants=False)
+    app.handle_key("<enter>")
+    app.handle_key("y")
+    assert client.posts[-1][1]["confirm_stop"] is True
+    assert client.posts[-1][1]["mode"] == "light"
+    assert "light" in app.notice
+    app.status["server"] = {"running": False, "starting": False, "profile": "", "options": {}, "ctx": 0}
+
+    # Error responses.
+    for response, expected in (
+        ({"ok": False, "error": "preflight failed"}, "チューニング開始失敗: preflight failed"),
+        ({"ok": False}, "チューニング開始失敗: 開始に失敗しました"),
+        ("bad", "チューニング開始失敗: invalid response"),
+    ):
+        app.tuning_status = {"running": False, "job": None}
+        app._prev_tuning_run = {}
+        client.responses["/api/tuning/start"] = response
+        _open_tuning_modal(app, level="light", variants=False)
+        app.handle_key("<enter>")
+        assert app.notice == expected
+        assert app.notice_kind == "error"
+    app.tuning_status = {"running": False, "job": None}
+    app._prev_tuning_run = {}
+    client.responses["/api/tuning/start"] = lambda payload: (_ for _ in ()).throw(RuntimeError("boom"))
+    _open_tuning_modal(app, level="light", variants=False)
+    app.handle_key("<enter>")
+    assert app.notice == "チューニング開始失敗: boom"
+
+    # While running, "n" opens a cancel confirmation.
+    app.tuning_status = {"running": True, "job": {"id": "j5", "state": "running"}}
+    app._prev_tuning_run = {"running": True, "job_id": "j5", "state": "running"}
+    client.posts.clear()
+    client.responses["/api/tuning/cancel"] = {
+        "ok": True, "running": False, "job": {"id": "j5", "state": "cancelled"}}
+    app.handle_key("n")
+    assert app.modal and app.modal["kind"] == "confirm"
+    assert app.modal["title"] == "自動チューニング中止"
+    assert client.posts == []
+    app.handle_key("n")
+    assert app.modal is None and client.posts == []
+    app.handle_key("n")
+    app.handle_key("y")
+    assert client.posts[-1] == ("/api/tuning/cancel", {})
+    assert app.notice == "自動チューニングを中止しました"
+    assert app.tuning_status["running"] is False
+    posts_before = len(client.posts)
+    app.cancel_tuning()
+    assert app.notice == "実行中の自動チューニングはありません"
+    assert len(client.posts) == posts_before
+    # Cancel failure / exception paths.
+    app.tuning_status = {"running": True, "job": {"id": "j6", "state": "running"}}
+    client.responses["/api/tuning/cancel"] = {"ok": False, "error": "nope"}
+    app.cancel_tuning()
+    assert app.notice == "中止失敗: nope"
+    client.responses["/api/tuning/cancel"] = lambda payload: (_ for _ in ()).throw(RuntimeError("boom"))
+    app.cancel_tuning()
+    assert app.notice == "中止失敗: boom"
+
+
+def test_tui_tuning_summary_status_completion_and_snapshot():
+    app, client = _tuning_app()
+    payload = _tuning_payload()
+    metrics = {"decode_tok_s_avg": 64.2, "decode_tok_s_min": 58.3}
+    payload["entries"][T1].update({
+        "manual": {
+            "config": {"cache_mib": 4608, "batch": 4096, "ubatch": 2048, "threads": 8},
+            "metrics": metrics, "hardware_fingerprint": "hw-tui",
+        },
+        "active_source": "manual", "manual_ok": True, "metrics": metrics,
+        "config": {"cache_mib": 4608, "batch": 4096, "ubatch": 2048, "threads": 8},
+    })
+    app.tuning = payload
+    _set_target_t1(app)
+    p = app.current_profile()
+    cfg = app.configs[p["name"]]
+    line = app._tuning_summary_line(p, cfg)
+    assert "チューニング [n]: [手動]" in line.plain
+    assert "64.20 tok/s (min 58.30)" in line.plain
+    assert "cache4608 / batch4096 / ubatch2048 / threads8" in line.plain
+    assert "⚠" not in line.plain
+    cfg3 = {"quant": "IQ1_S", "loop": 3, "vision": False, "ctx": 131072}
+    line = app._tuning_summary_line(p, cfg3)
+    assert "[基準]" in line.plain and "cache3584" in line.plain
+    app.tuning["entries"][T3]["manual_errors"] = ["bad config"]
+    assert "⚠" in app._tuning_summary_line(p, cfg3).plain
+    app.tuning["entries"][T3]["resolve_error"] = "boom"
+    assert "⚠" in app._tuning_summary_line(p, cfg3).plain
+    assert app._tuning_summary_line({}, {}).plain.strip() == "チューニング [n]: [基準]"
+
+    # Header priority: disconnected > tuning > loading > loaded > failed > idle.
+    def header_text():
+        app.console.print(app._header_panel())
+        return app.console.export_text(clear=True)
+
+    app.connected = False
+    app.tuning_status = {"running": True, "job": {"mode": "light", "total_screen": 4,
+                                                  "completed_screen": 1}}
+    assert "API disconnected" in header_text()
+    app.connected = True
+    app.status["server"] = {"running": False, "starting": True, "profile": "", "options": {}, "ctx": 0}
+    h = header_text()
+    assert "Tuning…" in h and "light" in h and "1/4" in h and "Loading…" not in h
+    app.tuning_status = {}
+    h = header_text()
+    assert "Loading…" in h
+    app.status["server"] = {"running": True, "starting": False, "profile": "qwen4-35b-a3b",
+                            "options": {}, "ctx": 131072, "external": True}
+    assert "Loaded (external)" in header_text()
+    app.status["server"] = {"running": False, "starting": False, "profile": "", "options": {}, "ctx": 0}
+    app.last_load_error = "boom"
+    assert "Load failed" in header_text()
+    app.last_load_error = ""
+    assert "Not loaded" in header_text()
+
+    # Tuning status transitions (normal and variant completion).
+    app._polls.clear()
+    app._apply_tuning_status("bad")
+    assert app.tuning_status == {}
+    app._apply_tuning_status({"running": True, "job": {"id": "j", "state": "running"}})
+    assert app.tuning_status["running"] is True
+    assert app._prev_tuning_run == {"running": True, "job_id": "j", "state": "running"}
+    assert app.notice == "" and app._polls == []
+    app._apply_tuning_status({"running": False, "job": {
+        "id": "j", "state": "done", "saved": True,
+        "best_metrics": {"decode_tok_s_avg": 64.28},
+        "best": {"metrics": {"decode_tok_s_avg": 1.0}},
+    }})
+    assert app.notice == "自動チューニング完了: 64.28 tok/s（自動プロファイル保存）"
+    assert app.notice_kind == "ok"
+    assert app._polls[-1] == (False, True)
+
+    # A named tuning run reports its saved name in the completion notice.
+    app._apply_tuning_status({"running": True, "job": {"id": "jn", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {
+        "id": "jn", "state": "done", "saved": True, "name": "My Named",
+        "best_metrics": {"decode_tok_s_avg": 63.0},
+    }})
+    assert app.notice == "自動チューニング完了「My Named」: 63.00 tok/s（自動プロファイル保存）"
+    assert app.notice_kind == "ok"
+
+    # Variant search completion reports the optimal quant/ctx.
+    app._apply_tuning_status({"running": True, "job": {"id": "jv", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {
+        "id": "jv", "state": "done", "saved": True, "search_variants": True,
+        "best_target": {"quant": "IQ1_S", "ctx": 65536,
+                        "key": "qwen4-35b-a3b|IQ1_S|loop1|vision-on|ctx65536"},
+        "best_metrics": {"decode_tok_s_avg": 65.5},
+    }})
+    assert app.notice == "自動チューニング完了（最適: IQ1_S / ctx65536）: 65.50 tok/s（自動プロファイル保存）"
+    assert app.notice_kind == "ok"
+
+    app._apply_tuning_status({"running": True, "job": {"id": "j2", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {
+        "id": "j2", "state": "done", "saved": False,
+        "best": {"metrics": {"decode_tok_s_avg": 60.0}}, "message": "kept existing",
+    }})
+    assert app.notice == "自動チューニング完了: 60.00 tok/s（kept existing）"
+    assert app.notice_kind == "info"
+    app._apply_tuning_status({"running": True, "job": {"id": "j3", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {
+        "id": "j3", "state": "done", "saved": False, "message": "",
+    }})
+    assert app.notice == "自動チューニング完了"
+    app._apply_tuning_status({"running": True, "job": {"id": "j4", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {
+        "id": "j4", "state": "done", "saved": False, "message": "x" * 200,
+    }})
+    assert app.notice == "自動チューニング完了（" + "x" * 100 + "）"
+
+    app._apply_tuning_status({"running": True, "job": {"id": "j5", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {"id": "j5", "state": "cancelled"}})
+    assert app.notice == "自動チューニングを中止しました" and app.notice_kind == "info"
+    app._apply_tuning_status({"running": True, "job": {"id": "j6", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {"id": "j6", "state": "error", "error": "OOM"}})
+    assert app.notice == "自動チューニング失敗: OOM" and app.notice_kind == "error"
+    app._apply_tuning_status({"running": True, "job": {"id": "j7", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {"id": "j7", "state": "error", "message": "bad thing"}})
+    assert app.notice == "自動チューニング失敗: bad thing"
+    app._apply_tuning_status({"running": True, "job": {"id": "j8", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {"id": "j8", "state": "error"}})
+    assert app.notice == "自動チューニング失敗: unknown error"
+    app._apply_tuning_status({"running": True, "job": {"id": "j9", "state": "running"}})
+    app._apply_tuning_status({"running": False, "job": {"id": "j9", "state": "error", "error": "e" * 200}})
+    assert app.notice == "自動チューニング失敗: " + "e" * 160
+    app._apply_tuning_status({"running": False, "job": {"id": "j10", "state": "done", "saved": True}})
+    app._prev_tuning_run = {}
+    app.set_notice("", "info")
+    app._apply_tuning_status({"running": False, "job": {"id": "j11", "state": "done", "saved": True}})
+    assert app.notice == ""
+    app._apply_tuning_status({"running": False, "job": "bad"})
+    assert app.tuning_status == {"running": False, "job": None}
+
+    # _apply_tuning_data ignores invalid payloads and applies status.
+    app.tuning = {"sentinel": True}
+    app._apply_tuning_data(None)
+    app._apply_tuning_data({})
+    app._apply_tuning_data({"ok": False})
+    assert app.tuning == {"sentinel": True}
+    app._apply_tuning_data({"ok": False, "entries": {}, "targets": []})
+    assert app.tuning == {"ok": False, "entries": {}, "targets": []}
+    payload2 = _tuning_payload(status={"running": True, "job": {"id": "snap", "state": "running"}})
+    app._apply_tuning_data(payload2)
+    assert app.tuning["entries"][T1]["active_source"] == "baseline"
+    assert app.tuning_status == {"running": True, "job": {"id": "snap", "state": "running"}}
+
+    # apply_snapshot applies status/profiles/tuning and manual refresh notice.
+    app2, client2 = _tuning_app()
+    payload3 = _tuning_payload(status={"running": True, "job": {"id": "job-9", "state": "running"}})
+    status = copy.deepcopy(_minimal_status()["status"])
+    status["server"] = {
+        "running": True, "starting": False, "profile": "qwen4-35b-a3b",
+        "options": {}, "ctx": 131072, "external": False,
+    }
+    status["tuning"] = {"running": True, "job": {"id": "job-9", "state": "running"}}
+    app2._manual_refresh = True
+    assert app2.apply_snapshot({
+        "status": status,
+        "profiles": [_qwen4_profile(), _static_profile()],
+        "tuning": payload3,
+    }) is True
+    assert app2.connected is True and app2._manual_refresh is False
+    assert app2.tuning["entries"][T1]["artifact_fingerprint"] == "art-1"
+    assert app2.tuning_status["running"] is True
+    assert app2.notice == "更新しました" and app2.notice_kind == "ok"
+    assert app2.apply_snapshot({"error": "down"}) is True
+    assert app2.connected is False
+    assert app2.notice == "API接続エラー: down" and app2.notice_kind == "error"
+    assert app2.apply_snapshot("bad") is False
+    client2.responses["/api/tuning"] = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+    assert app2.refresh_tuning(notify=True) is False
+    assert app2.notice == "チューニング情報取得失敗: boom"
+    app2.client = object()
+    assert app2.refresh_tuning(notify=True) is False
+    assert "API未対応" in app2.notice
+
+
+def test_tui_snapshot_poller_tuning_trigger_and_fast_interval():
+    # _trigger_poll backward compatibility.
+    app = tui.TuiApp(FakeClient(), Console(record=True, width=100, height=30))
+    app.request_poll = None
+    assert app._trigger_poll() is False
+    calls = []
+    app.request_poll = lambda profiles=False: calls.append(profiles)
+    assert app._trigger_poll(tuning=True) is True
+    assert calls == [False]
+    calls2 = []
+    app.request_poll = lambda: calls2.append("x")
+    assert app._trigger_poll() is True
+    assert calls2 == ["x"]
+    calls3 = []
+    app.request_poll = lambda profiles=False, tuning=False: calls3.append((profiles, tuning))
+    app._manual_refresh = False
+    assert app._trigger_poll(profiles=True, tuning=True, manual=True) is True
+    assert calls3 == [(True, True)]
+    assert app._manual_refresh is True
+    assert app.notice == "更新中…"
+
+    client = _PollClient()
+    first = threading.Event()
+    second = threading.Event()
+    tune_times = []
+
+    def on_get(path, data):
+        if path == "/api/tuning":
+            tune_times.append(time.time())
+            if len(tune_times) == 1:
+                first.set()
+            elif len(tune_times) == 2:
+                second.set()
+
+    client.on_get = on_get
+    poller = tui.SnapshotPoller(
+        client, status_interval=0.05, profiles_interval=60.0, tuning_interval=60.0,
+    )
+    try:
+        poller.start()
+        assert first.wait(2.0)
+        snap = None
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            snap = poller.take()
+            if isinstance(snap, dict) and snap.get("tuning"):
+                break
+            time.sleep(0.01)
+        assert isinstance(snap, dict)
+        assert snap["tuning"] == client.tuning_data
+        assert snap["profiles"] == []
+        assert isinstance(snap["status"], dict)
+        assert client.gets.count("/api/profiles") == 1
+        poller.trigger(tuning=True)
+        assert second.wait(2.0)
+        snap2 = None
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            snap2 = poller.take()
+            if isinstance(snap2, dict) and snap2.get("tuning"):
+                break
+            time.sleep(0.01)
+        assert isinstance(snap2, dict) and snap2["tuning"] == client.tuning_data
+        assert client.gets.count("/api/tuning") >= 2
+        assert client.gets.count("/api/profiles") == 1
+    finally:
+        poller.stop()
+        poller.join(2.0)
+    assert not poller.is_alive()
+
+    # While status["tuning"]["running"] is true, tuning is refreshed ~1s
+    # despite a 60s tuning_interval.
+    client2 = _PollClient()
+    client2.status_data = {
+        "server": {"running": False, "starting": False},
+        "tuning": {"running": True, "job": {"id": "j", "state": "running"}},
+    }
+    times2 = []
+    second_run = threading.Event()
+
+    def on_get2(path, data):
+        if path == "/api/tuning":
+            times2.append(time.time())
+            if len(times2) >= 2:
+                second_run.set()
+
+    client2.on_get = on_get2
+    poller2 = tui.SnapshotPoller(
+        client2, status_interval=0.05, profiles_interval=60.0, tuning_interval=60.0,
+    )
+    try:
+        poller2.start()
+        assert second_run.wait(2.5)
+    finally:
+        poller2.stop()
+        poller2.join(2.0)
+    assert not poller2.is_alive()
+    assert len(times2) >= 2
+    assert 0.7 <= times2[1] - times2[0] <= 2.2
+
+    # Status fetch errors surface in the snapshot.
+    class _ErrClient:
+        def get(self, path, timeout=None):
+            raise RuntimeError("down")
+
+    poller3 = tui.SnapshotPoller(_ErrClient(), status_interval=60.0)
+    try:
+        poller3.start()
+        snap3 = None
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            snap3 = poller3.take()
+            if snap3:
+                break
+            time.sleep(0.01)
+    finally:
+        poller3.stop()
+        poller3.join(2.0)
+    assert isinstance(snap3, dict)
+    assert "RuntimeError: down" in snap3["error"]
+    assert poller3.is_alive() is False

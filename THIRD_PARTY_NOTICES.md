@@ -81,10 +81,6 @@ applies. Licenses recorded for the models currently listed in `models.json`:
 | Qwen4 35B-A3B (`qwen4-35b-a3b`, Qwen4-35B-A3B) | Apache-2.0 |
 | Gemma 4 12B QAT (`gemma4-12b`) | Apache-2.0 |
 | Gemma 4 26B-A4B QAT (`gemma4-26b-a4b`) | Apache-2.0 |
-| DeepSeek-R1-8B (`deepseek-r1-8b`) | MIT |
-| Qwen3.8-27B Q3 (`qwen38-27b-q3`) | Apache-2.0 |
-| Bonsai 2.5 27B Q2_0 (`bonsai-25-27b-q2`) | Apache-2.0 |
-| Bonsai 2.5 27B PTQ1_0 (`bonsai-25-27b-ptq`) | Apache-2.0 |
 
 Always confirm the current license on the Hugging Face model card for each
 model you download. The Qwen4 Looped engine, if used, is a separate

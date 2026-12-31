@@ -4,6 +4,8 @@
 
 **Created by Nepiiru**
 
+> 最新の再計測（2026-12-31）: [docs/v1/all.md](docs/v1/all.md)。以下のマトリクスは 2026-12-27 時点の全構成データとして残しています。
+
 実際のHIKARI-K TUIサイドカー＋OpenAI互換ゲートウェイを使い、指定された全モデル・量子化・コンテキスト長・Qwen4画像モードをTUIと同じ `/api/server/start` 経由で計測したテスト結果です。
 
 ---

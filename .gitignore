@@ -3,6 +3,8 @@
 vendor/
 models/
 logs/
+tuning.json
+tuning.json.bak
 
 # Python / test caches
 __pycache__/

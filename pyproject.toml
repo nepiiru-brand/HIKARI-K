@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hikari"
 version = "0.4.0"
-description = "HIKARI-K - 8GB-VRAM long-context coding agent"
+description = "HIKARI-K - local LLM TUI, tuning, and OpenAI-compatible API"
 authors = [{ name = "Nepiiru" }]
 requires-python = ">=3.10"
 license = { text = "MIT" }

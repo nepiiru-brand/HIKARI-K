@@ -4,6 +4,8 @@
 
 **Created by Nepiiru**
 
+> Latest re-measurement (2026-12-31): [docs/v1/all.md](docs/v1/all.md). The matrix below is retained as the earlier 2026-12-27 full-matrix record.
+
 Full matrix test of the real HIKARI-K TUI sidecar + OpenAI-compatible gateway: every requested model, quantization, context size, and Qwen4 vision mode, using the same `/api/server/start` path as the TUI.
 
 ---
