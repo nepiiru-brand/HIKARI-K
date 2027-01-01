@@ -114,6 +114,25 @@ The Japanese suffixes in the local profile names mean "high-speed" and "memory-s
 - The earlier dual-GPU `高速decode` and `省メモリ8GB` profiles remain in the local `tuning.json`, but they require the GTX 1650. On the single-GPU setup, select one of the `8GBVRAM_*` profiles.
 - Full tables, per-prompt results, threshold comparison, and caveats: [docs/39_QWEN4_SINGLE_GPU_8GB_VRAM.md](docs/39_QWEN4_SINGLE_GPU_8GB_VRAM.md). Aggregate data: [results/single_gpu_8gb_20261231/summary.json](results/single_gpu_8gb_20261231/summary.json).
 
+### Single-GPU 131k Vision ON: 80 tok/s challenge (2027-01-01)
+
+Same single visible RTX 2080 SUPER 8 GB (display attached, WDDM baseline about 530-610 MiB in these runs), GTX 1650 not used, Core i3-12100F, 16.88 GB RAM, Windows native. Five-prompt matrix (text 3 max 96 + images 2 max 64, temperature 0, thinking disabled). Local-only measurements; no Web search was used.
+
+| Local named tuning | Quant | 3-run mean / median | 3-run range | Per-prompt mean (en / jp / code / shapes / screenshot) | GPU0 peak |
+|---|---|---:|---:|---|---:|
+| **`IQ1S_131k_DFlash80`** | IQ1_S | **87.24 / 87.55** tok/s | 86.20-87.96 | 68.70 / 73.02 / **109.04** / **101.52** / **83.91** | **7,952 MiB** |
+| **`IQ1S_131k_高速安定`** | IQ1_S | **74.72 / 74.43** tok/s | 74.16-75.56 | 71.88 / 76.15 / 72.85 / 76.59 / 76.12 | **7,948 MiB** |
+| **`8GBVRAM_131k_DFlash`** | IQ2_XXS | **70.67 / 71.15** tok/s | 67.34-73.53 | 60.45 / 58.53 / 88.81 / 85.50 / 60.07 | **7,963 MiB** |
+| (reference) IQ2_XXS baseline | IQ2_XXS | 61.45 / 61.45 tok/s (2 runs) | 60.40-62.49 | 61.92 / 64.66 / 57.12 / 62.72 / 60.80 | 7,708 MiB |
+
+- **80+ tok/s average** is reached with the lighter **IQ1_S** quantization plus a DFlash2 draft model and adaptive skip (`IQ1S_131k_DFlash80`): 87.24 tok/s mean (median 87.55, 3 runs 86.20-87.96), while code, image_shapes, and image_screenshot prompts reach 109 / 101.5 / 83.9 tok/s. Prose prompts stay near 69-73 tok/s.
+- **70+ tok/s average** is also reached with the existing **IQ2_XXS** quantization plus DFlash2 (`8GBVRAM_131k_DFlash`): 70.67 tok/s mean, though prose prompts stay around 58-60 tok/s and variance is larger because VRAM headroom is small. 80 tok/s average on IQ2_XXS was not reached.
+- `IQ1S_131k_高速安定` uses no draft model and keeps every prompt above 70 tok/s (74.72 tok/s mean).
+- The IQ1_S profiles use `kv_resident=0` (KV cache fully in VRAM) so all 40 layers' host experts (7,056 MiB) fit the pinned-host registration budget and use device lookup; IQ2_XXS host experts (8,880 MiB) exceed that budget.
+- DFlash2 profiles require the draft file `models/qwen4-35b-a3b/mtp/MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf` (240,357,440 bytes, SHA-256 `6105d5449d575c797247cd624b72fe8c36f5507d371285ce1036a902edb8b4ca`) and the native engine rebuilt with `patches/qwen4-dflash2-adaptive-skip.patch` (adaptive skip to `n=0` when the measured acceptance per round is low). Env flags: `LLAMA_DFLASH2_HEAD_VIEW=1`, `LLAMA_DFLASH2_CONV_FUSE=1`, `LLAMA_DFLASH2_ADAPT_SKIP=1`, `LLAMA_DFLASH2_ADAPT_MIN_ACC=1.0`, `LLAMA_DFLASH2_ADAPT_DWELL=4`.
+- All runs stay at or below 8,192 MiB total GPU0 usage (max 7,963 MiB). The signal is tight: around 7,950 MiB the engine can fall back and decode collapses. For more headroom use `cache_mib=3328` with the IQ1_S hybrid (one run: 85.01 tok/s, GPU0 peak 7,710 MiB).
+- Full details: [docs/40_QWEN4_SINGLE_GPU_80TPS.md](docs/40_QWEN4_SINGLE_GPU_80TPS.md). Aggregate data: [results/single_gpu_8gb_20270101/summary.json](results/single_gpu_8gb_20270101/summary.json).
+
 All performance numbers above are local measurements; no Web search was used to produce them.
 
 ## Prerequisites

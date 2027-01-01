@@ -110,6 +110,25 @@ powershell -ExecutionPolicy Bypass -File scripts\tui.ps1 -Snapshot
 - 既存の `高速decode` / `省メモリ8GB` は GTX 1650 を含む CUDA0,CUDA1 設定のため、単一GPU環境では新しい `8GBVRAM_*` を選択してください（既存プロファイルはローカル `tuning.json` に残しています）。
 - 詳細とプロンプト別結果・注意点: [docs/39_QWEN4_SINGLE_GPU_8GB_VRAM.md](docs/39_QWEN4_SINGLE_GPU_8GB_VRAM.md)、集計: [results/single_gpu_8gb_20261231/summary.json](results/single_gpu_8gb_20261231/summary.json)。
 
+### 単一GPU 131k Vision ON：80 tok/s 挑戦（2027-01-01）
+
+単一表示の RTX 2080 SUPER 8 GB（display 込み、今回の WDDM ベースライン約 530〜610 MiB）、GTX 1650 未使用、Core i3-12100F、RAM 16.88GB、Windows native。5プロンプト（テキスト3本 max96 + 画像2本 max64、temperature 0、thinking 無効）。ローカル実測のみ、Web検索は不使用。
+
+| ローカル名前付きチューニング | quant | 3回平均 / 中央値 | 3回の範囲 | プロンプト別平均 (en / jp / code / shapes / screenshot) | GPU0 ピーク |
+|---|---|---:|---:|---|---:|
+| **`IQ1S_131k_DFlash80`** | IQ1_S | **87.24 / 87.55** tok/s | 86.20–87.96 | 68.70 / 73.02 / **109.04** / **101.52** / **83.91** | **7,952 MiB** |
+| **`IQ1S_131k_高速安定`** | IQ1_S | **74.72 / 74.43** tok/s | 74.16–75.56 | 71.88 / 76.15 / 72.85 / 76.59 / 76.12 | **7,948 MiB** |
+| **`8GBVRAM_131k_DFlash`** | IQ2_XXS | **70.67 / 71.15** tok/s | 67.34–73.53 | 60.45 / 58.53 / 88.81 / 85.50 / 60.07 | **7,963 MiB** |
+| （参考）IQ2_XXS baseline | IQ2_XXS | 61.45 / 61.45 tok/s（2回） | 60.40–62.49 | 61.92 / 64.66 / 57.12 / 62.72 / 60.80 | 7,708 MiB |
+
+- **平均80 tok/s超**は軽量な **IQ1_S** quant + DFlash2 ドラフト + アダプティブ停止（`IQ1S_131k_DFlash80`）で達成: 平均 87.24 tok/s（中央値 87.55、3回 86.20–87.96）。code / image_shapes / image_screenshot は 109 / 101.5 / 83.9 tok/s。文章プロンプトは 69〜73 tok/s 前後。
+- **平均70 tok/s超**は現行の **IQ2_XXS** quant + DFlash2（`8GBVRAM_131k_DFlash`）でも到達: 平均 70.67 tok/s。ただし文章プロンプトは 58〜60 tok/s 前後で、VRAM 余裕が小さく実行ごとの振れが大きい（67.34–73.53）。IQ2_XXS で平均80は未達。
+- `IQ1S_131k_高速安定` はドラフトなしで全プロンプト 70 tok/s 超（平均 74.72 tok/s）。
+- IQ1_S プロファイルは `kv_resident=0`（KV を全 VRAM に置く）にすることで host expert 全40レイヤ 7,056 MiB を pinned host 登録枠に収め、device lookup を使える。IQ2_XXS は host expert 8,880 MiB が登録枠を超える。
+- DFlash2 プロファイルはドラフトファイル `models/qwen4-35b-a3b/mtp/MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf`（240,357,440 bytes、SHA-256 `6105d5449d575c797247cd624b72fe8c36f5507d371285ce1036a902edb8b4ca`）と、`patches/qwen4-dflash2-adaptive-skip.patch` を適用して再ビルドしたネイティブエンジンが必要（1ラウンドの受理数が閾値未満ならドラフトを `n=0` で停止）。env: `LLAMA_DFLASH2_HEAD_VIEW=1`, `LLAMA_DFLASH2_CONV_FUSE=1`, `LLAMA_DFLASH2_ADAPT_SKIP=1`, `LLAMA_DFLASH2_ADAPT_MIN_ACC=1.0`, `LLAMA_DFLASH2_ADAPT_DWELL=4`。
+- 全実行で GPU0 合計使用量 ≤ 8,192 MiB（最大 7,963 MiB）。7,950 MiB 前後が崖で、超えると計算フォールバックで decode が急落する。余裕を増やしたい場合は IQ1_S hybrid で `cache_mib=3328`（1回計測 85.01 tok/s、GPU0 ピーク 7,710 MiB）。
+- 詳細: [docs/40_QWEN4_SINGLE_GPU_80TPS.md](docs/40_QWEN4_SINGLE_GPU_80TPS.md)、集計: [results/single_gpu_8gb_20270101/summary.json](results/single_gpu_8gb_20270101/summary.json)。
+
 上記の性能値はすべてローカル実測であり、計測に Web 検索は使用していません。
 
 ## 動作環境 / 前提条件 (Prerequisites)
