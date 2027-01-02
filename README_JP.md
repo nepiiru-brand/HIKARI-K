@@ -142,6 +142,22 @@ powershell -ExecutionPolicy Bypass -File scripts\tui.ps1 -Snapshot
 - アップロード無しの計算下限は 68.3 tok/s（14.7 ms/token）。VRAM キャッシュは expert の約25%（hit 85.61%）で、1トークンあたり約40回の expert アップロード（direct I/O 約1.7GB/s + RAM H2D 6〜12GB/s）が残る。50 tok/s にはアップロードを約4分の1にする必要があり、8GB VRAM + 16.88GB RAM の構成では容量不足。DFlash2、CPU share、キャッシュ拡大、マルチディスク複製は検証の上で不採用。
 - 詳細: [docs/41_QWEN4_SINGLE_GPU_IQ4_XS.md](docs/41_QWEN4_SINGLE_GPU_IQ4_XS.md)、集計: [results/single_gpu_8gb_20270102/summary.json](results/single_gpu_8gb_20270102/summary.json)。
 
+### 単一GPU 131k Vision ON：UD-IQ2_XXS DFlash2（2027-01-02）
+
+同じ RTX 2080 SUPER 8 GB（display 込み）、GTX 1650 未使用、RAM 16.88GB。5プロンプト平均を3回平均で 88 tok/s 以上・全プロンプト最低 75 以上・最大 100 以上とする仮定目標に対し、**未達**でした。
+
+| ローカル名前付きチューニング | quant | 結果 | プロンプト別 (en / jp / code / shapes / screenshot) | GPU0 ピーク |
+|---|---|---:|---|---:|
+| **`IQ2XXS_131k_DFlash2_Q4KS`**（クリーン状態1回） | UD-IQ2_XXS | **平均 83.78 tok/s**（最低 68.17 / 最大 108.44） | 68.17 / 71.40 / 98.16 / 108.44 / 72.71 | **7,933 MiB** |
+| 同設定・リモートデスクトップGPU負荷下の3回反復 | UD-IQ2_XXS | 64.60 / 69.86 / 73.83（平均 **69.43**） | 55.87 / 57.71 / 82.63 / 92.28 / 58.66 | 7,943 MiB |
+| （参考）旧 Q4_K_M ドラフト、クリーン状態 | UD-IQ2_XXS | 83.29 tok/s | 68.71 / 70.83 / 97.05 / 107.95 / 71.90 | 7,949 MiB |
+
+- 構成: MoE cache 4480 MiB、batch 1024/ubatch 512、kv_resident 8192、DFlash2 `n_max=2` / `p_min=0.40` / `n_ubatch=8`、ドラフト `dflash-Qwen4-35B-A3B-Q4_K_S.gguf`（233,861,184 bytes、SHA-256 `9b5785789f19ab5fb33f12704f0ebe3bc064df4a3b8d336d6c830808949f9881`、Q4_K_M から `llama-quantize --allow-requantize ... Q4_K_S`）。既存3パッチ以外の新規エンジンパッチは不要でした。
+- 負荷状態では Q4_K_M ドラフトの forward が 9.16 ms/round（Q6_K テンソルを含むため）だったのに対し Q4_K_S は 1.44 ms、text 3本平均が 61.33 → 79.41 tok/s（+29%）。クリーン状態では両者とも 1.4〜1.5 ms で同等（79.15 vs 79.41）。
+- `n=4` は text_code で 115.25 tok/s（n2 は 98.16）だが、text_en 55.95 / screenshot 52.45 など文章・画像で大きく低下。adaptive（score-based / start4-floor2 / promote-on-perfect）はいずれも n2 固定を下回りました。cache 4608/4800 は崩壊（52.28/32.35）、CPU expert pool（72〜74）、kv_resident=0（76.1）、n3、p_min 0.5〜0.9 も劣後。
+- 目標との差: 平均 88 まで +4.2、最低 75 まで text_en で +6.8（+10%）。host expert 8,880 MiB は WDDM のピン留め上限を超え 16/40 層が host lookup のまま。追加1検証トークンあたり約 8.6 ms（host lookup 同期、MoE miss H2D、delta-net ロールバック）が残ります。83.78 → 64.60 の変動はリモートデスクトップの GPU キャプチャ（アイドル時 `remoting_desktop` 約11%）とメモリ逼迫に対応していました。
+- 詳細: [docs/42_QWEN4_SINGLE_GPU_IQ2_XXS.md](docs/42_QWEN4_SINGLE_GPU_IQ2_XXS.md)、集計: [results/single_gpu_8gb_20270102_iq2xxs/summary.json](results/single_gpu_8gb_20270102_iq2xxs/summary.json)。
+
 上記の性能値はすべてローカル実測であり、計測に Web 検索は使用していません。
 
 ## 動作環境 / 前提条件 (Prerequisites)

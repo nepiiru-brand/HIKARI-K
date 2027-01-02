@@ -146,6 +146,22 @@ Same RTX 2080 SUPER 8 GB (display attached), GTX 1650 not used, 16.88 GB RAM. Ta
 - Measured lower bound without uploads is 68.3 tok/s (14.7 ms/token); VRAM cache holds only 25% of experts (hit 85.61%), so each token still needs ~40 expert uploads (disk direct I/O ~1.7 GB/s + RAM H2D 6-12 GB/s). 50 tok/s needs ~4x less upload time, which is not possible with 8 GB VRAM + 16.88 GB RAM without a larger memory tier or architecture change. DFlash2, CPU share, larger cache and multi-disk mirrors were tested and not beneficial.
 - Full details: [docs/41_QWEN4_SINGLE_GPU_IQ4_XS.md](docs/41_QWEN4_SINGLE_GPU_IQ4_XS.md). Aggregate data: [results/single_gpu_8gb_20270102/summary.json](results/single_gpu_8gb_20270102/summary.json).
 
+### Single-GPU 131k Vision ON: UD-IQ2_XXS DFlash2 (2027-01-02)
+
+Same single RTX 2080 SUPER 8 GB (display attached), GTX 1650 not used, 16.88 GB RAM. Assumed target for the five-prompt matrix was a 3-run mean of 88+ tok/s with every prompt at 75+ and max 100+; **not reached**.
+
+| Local named tuning | Quant | Result | Per-prompt (en / jp / code / shapes / screenshot) | GPU0 peak |
+|---|---|---:|---|---:|
+| **`IQ2XXS_131k_DFlash2_Q4KS`** (clean single run) | UD-IQ2_XXS | **83.78 tok/s** avg (min 68.17 / max 108.44) | 68.17 / 71.40 / 98.16 / 108.44 / 72.71 | **7,933 MiB** |
+| same config, 3 repeats under remote-desktop GPU contention | UD-IQ2_XXS | 64.60 / 69.86 / 73.83 (mean **69.43**) | 55.87 / 57.71 / 82.63 / 92.28 / 58.66 | 7,943 MiB |
+| (reference) prior Q4_K_M draft, clean | UD-IQ2_XXS | 83.29 tok/s | 68.71 / 70.83 / 97.05 / 107.95 / 71.90 | 7,949 MiB |
+
+- Config: MoE cache 4480 MiB, batch 1024/ubatch 512, kv_resident 8192, DFlash2 `n_max=2`, `p_min=0.40`, `n_ubatch=8`, draft `dflash-Qwen4-35B-A3B-Q4_K_S.gguf` (233,861,184 bytes, SHA-256 `9b5785789f19ab5fb33f12704f0ebe3bc064df4a3b8d336d6c830808949f9881`; requantized from Q4_K_M with `llama-quantize --allow-requantize ... Q4_K_S`). No new engine patch was needed beyond the existing three patches.
+- In the contended state the Q4_K_M draft forward took 9.16 ms/round (it contains Q6_K tensors) while Q4_K_S took 1.44 ms; text-only average rose 61.33 → 79.41 tok/s (+29%). In the clean state both drafts were ~1.4-1.5 ms and equal (79.15 vs 79.41).
+- `n=4` reaches 115.25 tok/s on text_code (vs 98.16 at n=2) but drops prose/shapes/screenshot (e.g. text_en 55.95, screenshot 52.45); adaptive switching (score-based, start-4/floor-2, promote-on-perfect) all scored below fixed n=2. Cache above 4480 MiB collapses (4608 → 52.28, 4800 → 32.35); CPU expert pool (72-74), kv_resident=0 (76.1), n3, p_min 0.5-0.9 were all slower.
+- Remaining gap: avg 88 needs +4.2, min 75 needs +6.8 on text_en (+10%). 16 of 40 layers still use host-lookup (8,880 MiB host experts exceed the WDDM pinned-host limit); each extra verified token costs ~8.6 ms (host lookup sync, MoE miss H2D copies, delta-net rollback). Run-to-run variance (83.78 → 64.60) tracked idle remote-desktop GPU capture (`remoting_desktop` ~11% GPU) and memory pressure.
+- Full details: [docs/42_QWEN4_SINGLE_GPU_IQ2_XXS.md](docs/42_QWEN4_SINGLE_GPU_IQ2_XXS.md). Aggregate data: [results/single_gpu_8gb_20270102_iq2xxs/summary.json](results/single_gpu_8gb_20270102_iq2xxs/summary.json).
+
 All performance numbers above are local measurements; no Web search was used to produce them.
 
 ## Prerequisites
