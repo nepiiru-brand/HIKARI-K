@@ -133,6 +133,19 @@ Same single visible RTX 2080 SUPER 8 GB (display attached, WDDM baseline about 5
 - All runs stay at or below 8,192 MiB total GPU0 usage (max 7,963 MiB). The signal is tight: around 7,950 MiB the engine can fall back and decode collapses. For more headroom use `cache_mib=3328` with the IQ1_S hybrid (one run: 85.01 tok/s, GPU0 peak 7,710 MiB).
 - Full details: [docs/40_QWEN4_SINGLE_GPU_80TPS.md](docs/40_QWEN4_SINGLE_GPU_80TPS.md). Aggregate data: [results/single_gpu_8gb_20270101/summary.json](results/single_gpu_8gb_20270101/summary.json).
 
+### Single-GPU 131k Vision ON: UD-IQ4_XS (2027-01-02)
+
+Same RTX 2080 SUPER 8 GB (display attached), GTX 1650 not used, 16.88 GB RAM. Target 50 tok/s on the five-prompt matrix; **50 tok/s was not reached**.
+
+| Local named tuning | Quant | 3-run mean / median | 3-run range | Per-prompt mean (en / jp / code / shapes / screenshot) | GPU0 peak |
+|---|---|---:|---:|---|---:|
+| **`IQ4XS_131k_最適化`** | UD-IQ4_XS | **26.16 / 26.44** tok/s | 25.53-26.52 | 30.63 / 35.64 / 25.80 / 27.14 / 11.60 | **7,945 MiB** |
+
+- IQ4_XS experts are 16,640 MiB (256 experts x top-8 x 40 layers, 1.624 MiB/expert) plus ~2.33 GiB dense; the 20.5 GB model does not fit in RAM or VRAM. The engine patch `patches/qwen4-moe-cache-iq4xs-partial-materialize.patch` adds partial host materialization (`LLAMA_MOE_CACHE_MATERIALIZE_MB`, `..._PIN_MB`, `..._ORDER`, `..._RESERVE_MB`), pure LRU selection (`LLAMA_MOE_CACHE_LRU=1`) and timing/trace diagnostics. Final config: cache 4224 MiB, batch 2048/ubatch 1024, materialize 9216 MiB (6144 pinned), layer order tuned from the cache trace.
+- Text-only average is 30.69 tok/s. `image_screenshot` decode varies strongly between runs (4.4-21.6 tok/s observed); the final 3 runs had 11.3-12.2 tok/s. Same-config earlier run reached 27.76 tok/s mean with screenshot 19.96 tok/s.
+- Measured lower bound without uploads is 68.3 tok/s (14.7 ms/token); VRAM cache holds only 25% of experts (hit 85.61%), so each token still needs ~40 expert uploads (disk direct I/O ~1.7 GB/s + RAM H2D 6-12 GB/s). 50 tok/s needs ~4x less upload time, which is not possible with 8 GB VRAM + 16.88 GB RAM without a larger memory tier or architecture change. DFlash2, CPU share, larger cache and multi-disk mirrors were tested and not beneficial.
+- Full details: [docs/41_QWEN4_SINGLE_GPU_IQ4_XS.md](docs/41_QWEN4_SINGLE_GPU_IQ4_XS.md). Aggregate data: [results/single_gpu_8gb_20270102/summary.json](results/single_gpu_8gb_20270102/summary.json).
+
 All performance numbers above are local measurements; no Web search was used to produce them.
 
 ## Prerequisites

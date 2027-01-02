@@ -129,6 +129,19 @@ powershell -ExecutionPolicy Bypass -File scripts\tui.ps1 -Snapshot
 - 全実行で GPU0 合計使用量 ≤ 8,192 MiB（最大 7,963 MiB）。7,950 MiB 前後が崖で、超えると計算フォールバックで decode が急落する。余裕を増やしたい場合は IQ1_S hybrid で `cache_mib=3328`（1回計測 85.01 tok/s、GPU0 ピーク 7,710 MiB）。
 - 詳細: [docs/40_QWEN4_SINGLE_GPU_80TPS.md](docs/40_QWEN4_SINGLE_GPU_80TPS.md)、集計: [results/single_gpu_8gb_20270101/summary.json](results/single_gpu_8gb_20270101/summary.json)。
 
+### 単一GPU 131k Vision ON：UD-IQ4_XS（2027-01-02）
+
+同じ RTX 2080 SUPER 8 GB（display 込み）、GTX 1650 未使用、RAM 16.88GB。5プロンプト平均 50 tok/s を目標に検証し、**50 tok/s は未達**でした。
+
+| ローカル名前付きチューニング | quant | 3回平均 / 中央値 | 3回の範囲 | プロンプト別平均 (en / jp / code / shapes / screenshot) | GPU0 ピーク |
+|---|---|---:|---:|---|---:|
+| **`IQ4XS_131k_最適化`** | UD-IQ4_XS | **26.16 / 26.44** tok/s | 25.53–26.52 | 30.63 / 35.64 / 25.80 / 27.14 / 11.60 | **7,945 MiB** |
+
+- IQ4_XS の expert は 16,640 MiB（256 expert × top-8 × 40 layers、1 expert 1.624 MiB）+ dense 約2.33GiB。20.5GB モデルは RAM にも VRAM にも収まらない。エンジンへ `patches/qwen4-moe-cache-iq4xs-partial-materialize.patch` を追加し、host expert の部分 materialize（`LLAMA_MOE_CACHE_MATERIALIZE_MB` / `..._PIN_MB` / `..._ORDER` / `..._RESERVE_MB`）、純LRU（`LLAMA_MOE_CACHE_LRU=1`）、時間計測・トレースを実装。最終構成は cache 4224MiB、batch 2048/ubatch 1024、materialize 9216MiB（6144MiB pinned）、トレースに基づくレイヤ順。
+- テキスト3本のみなら平均 30.69 tok/s。`image_screenshot` の decode は実行間の振れが大きく（実測 4.4〜21.6 tok/s）、最終3回は 11.3〜12.2 tok/s。同設定の先行試行では screenshot 19.96 tok/s・5プロンプト平均 27.76 tok/s を記録した回もある。
+- アップロード無しの計算下限は 68.3 tok/s（14.7 ms/token）。VRAM キャッシュは expert の約25%（hit 85.61%）で、1トークンあたり約40回の expert アップロード（direct I/O 約1.7GB/s + RAM H2D 6〜12GB/s）が残る。50 tok/s にはアップロードを約4分の1にする必要があり、8GB VRAM + 16.88GB RAM の構成では容量不足。DFlash2、CPU share、キャッシュ拡大、マルチディスク複製は検証の上で不採用。
+- 詳細: [docs/41_QWEN4_SINGLE_GPU_IQ4_XS.md](docs/41_QWEN4_SINGLE_GPU_IQ4_XS.md)、集計: [results/single_gpu_8gb_20270102/summary.json](results/single_gpu_8gb_20270102/summary.json)。
+
 上記の性能値はすべてローカル実測であり、計測に Web 検索は使用していません。
 
 ## 動作環境 / 前提条件 (Prerequisites)

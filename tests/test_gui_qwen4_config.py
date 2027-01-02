@@ -7,7 +7,7 @@ import hikari.gui as gui
 import hikari.tuning as tuning
 
 ROOT = Path(__file__).resolve().parents[1]
-SNAPSHOT = ROOT / "tests" / "fixtures" / "pre_tuning_snapshot.json"
+SNAPSHOT = ROOT / "backups" / "pre_tuning_20261229_qwen4_iq2_loop1_vision_ctx131072.json"
 MANUAL_KEY = "qwen4-35b-a3b|IQ2_XXS|loop1|vision-on|ctx131072"
 MANUAL_CONFIG = {
     "cache_mib": 4608,
@@ -50,15 +50,8 @@ def _seed_manual(monkeypatch, *, tail: str = "") -> None:
     tuning.save_manual_profile(MANUAL_KEY, target, MANUAL_CONFIG, hardware=hw)
 
 
-def _load_snapshot() -> dict:
-    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-    root = str(ROOT)
-    snap["server_args"] = [str(arg).replace("{ROOT}", root) for arg in snap["server_args"]]
-    return snap
-
-
 def _normalized_snapshot_args(port: int = 8765) -> list[str]:
-    snap = _load_snapshot()
+    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     args = list(snap["server_args"])
     idx = args.index("--port")
     args[idx + 1] = str(port)
@@ -72,7 +65,7 @@ def test_qwen4_profiles_payload_exposes_one_configurable_entry():
     qwen4 = next(p for p in payload if p["name"] == gui.QWEN4_FAMILY_NAME)
     assert qwen4["configurable"] == "qwen4"
     assert qwen4["max_ctx"] == 163840
-    assert [v["quant"] for v in qwen4["variants"]] == ["IQ2_XXS", "IQ1_S"]
+    assert [v["quant"] for v in qwen4["variants"]] == ["IQ2_XXS", "IQ1_S", "IQ4_XS"]
     assert all("profile" not in v for v in qwen4["variants"])
     assert [l["value"] for l in qwen4["loops"]] == [1, 2, 3]
     assert qwen4["default_variant"] == "IQ2_XXS"
@@ -163,7 +156,7 @@ def test_qwen4_dynamic_args_and_env():
 
 def test_qwen4_manual_profile_reproduces_pre_tuning_snapshot(monkeypatch):
     _seed_manual(monkeypatch)
-    snap = _load_snapshot()
+    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     cfg = gui.resolve_qwen4_config("IQ2_XXS", 131072, True, 1)
     assert cfg["tuning_source"] == "manual"
     assert cfg["tuning_key"] == MANUAL_KEY
@@ -230,6 +223,7 @@ def test_qwen4_public_model_id_is_single_and_unified(monkeypatch):
 def test_qwen4_canonical_storage_profile_resolution():
     assert gui.resolve_storage_profile("qwen4-35b-a3b", "IQ2_XXS") == "qwen4-35b-a3b-iq2-xxs-loop-vision"
     assert gui.resolve_storage_profile("qwen4-35b-a3b", "IQ1_S") == "qwen4-35b-a3b-iq1s-loop-vision"
+    assert gui.resolve_storage_profile("qwen4-35b-a3b", "IQ4_XS") == "qwen4-35b-a3b-iq4xs-loop-vision"
     assert gui.resolve_storage_profile("qwen35-4b", "IQ1_S") == "qwen35-4b"
     with pytest.raises(ValueError):
         gui.resolve_storage_profile("qwen4-35b-a3b", "NOPE")
@@ -327,7 +321,7 @@ def test_qwen4_server_start_builds_configurable_command(tmp_path, monkeypatch):
 def test_qwen4_server_start_applies_manual_tuning_snapshot(tmp_path, monkeypatch):
     _seed_manual(monkeypatch)
     captured, trim_calls = _patch_server_start(monkeypatch, tmp_path)
-    snap = _load_snapshot()
+    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     manager = gui.ServerManager(8765)
     try:
         res = manager.start(
@@ -358,7 +352,7 @@ def test_qwen4_server_start_applies_manual_tuning_snapshot(tmp_path, monkeypatch
 
 def test_qwen4_server_start_applies_named_tuning_override(tmp_path, monkeypatch):
     captured, trim_calls = _patch_server_start(monkeypatch, tmp_path)
-    snap = _load_snapshot()
+    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     target = {
         "key": MANUAL_KEY, "model_id": "qwen4-35b-a3b", "quant": "IQ2_XXS",
         "loop": 1, "vision": True, "ctx": 131072, "kind": "qwen4", "title": "Named",
