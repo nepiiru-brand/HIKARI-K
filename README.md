@@ -240,7 +240,7 @@ The TUI starts the sidecar automatically and stops both the managed server and t
 
 - Model list, selected model configuration, RAM/VRAM/RSS usage, and the system prompt.
 - `Up` / `Down`: select a model.
-- `Enter`: load the selected model. If named tunings exist for that model, a **Load Model** menu opens with the current configuration, saved named tunings, and **+ New tuning**.
+- `Enter`: load the selected model. If compatible named tunings exist for that model, a **Load Model** menu opens with the current configuration, saved named tunings, and **+ New tuning**. Only tunings whose target matches the current quantization, loop, Vision, and context are listed.
 - `u`: unload the active model.
 - `n`: start a new tuning run (name input, then options).
 - `t`: switch quantization. `v`: toggle Vision ON/OFF for supported models. `o`: switch Qwen4 loop count.
@@ -337,7 +337,7 @@ CLI equivalent (`scripts/tune.py`):
 
 ### Model loading and named tunings
 
-Selecting a named tuning at load time sends its target (quantization, loop, Vision, context) and configuration directly to the server launcher. The same behavior is available through the API:
+Selecting a named tuning at load time sends its target (quantization, loop, Vision, context) and configuration directly to the server launcher. The TUI load menu lists only named tunings compatible with the current configuration (same quantization, loop, Vision, and context); if none match, the model loads directly with the current settings. The API applies a named tuning's saved target and configuration as before:
 
 ```json
 POST /api/server/start
